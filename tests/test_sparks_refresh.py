@@ -49,9 +49,22 @@ class SparksRefreshTests(unittest.TestCase):
         tree = ast.parse((ROOT / "streamlit_app.py").read_text())
         funcs = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
         self.assertIn("['APIs', 'ENVIO MANUAL']", funcs["_render_feeding"])
-        self.assertIn("Envio de contingência", funcs["_render_feeding"])
-        self.assertIn('enter_to_submit=False', funcs["_render_api_sources"])
-        self.assertIn('clear_on_submit=True', funcs["_render_api_sources"])
+        feeding = funcs["_render_feeding"]
+        self.assertIn("list(source_map)", feeding)
+        self.assertIn("Contingência MES", feeding)
+        self.assertIn("'mes_pre_notas'", feeding)
+        self.assertIn("'xlsx'", feeding)
+        public_ui = funcs["_render_api_sources"]
+        self.assertIn("central_api_feed_compact", public_ui)
+        self.assertIn("no seu chat com o Sparks", public_ui)
+        self.assertIn("Nada foi enviado", public_ui)
+        self.assertNotIn("enqueue(", public_ui)
+        self.assertNotIn("text_input(", public_ui)
+        self.assertNotIn("get_client(", public_ui)
+        ui_tree = ast.parse(feeding).body[0]
+        mode_guard = next(n for n in ui_tree.body if isinstance(n, ast.If)
+                          and "mode == 'APIs'" in ast.unparse(n.test))
+        self.assertIsInstance(mode_guard.body[-1], ast.Return)
 
 
 if __name__ == "__main__":
