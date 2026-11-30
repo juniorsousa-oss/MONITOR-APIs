@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
 
 jobs:
   validate:
@@ -13,9 +15,11 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python
-        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py
+        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py sparks_refresh.py
       - name: Testar sincronização manual e retomada agendada sem credenciais
         run: python -m unittest discover -s tests -p 'test_mes_refresh_flow.py' -v
+      - name: Testar fila protegida de solicitações ao Sparks
+        run: python -m unittest discover -s tests -p 'test_sparks_refresh.py' -v
       - name: Validate UI contract
         run: |
           python - <<'PY'
@@ -52,3 +56,4 @@ jobs:
           assert Path("assets/outfit-latin.woff2").is_file()
           print("UI_CONTRACT_OK")
           PY
+
