@@ -850,10 +850,9 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
 
 
 def _render_api_sources(sources):
-    """Prepara um pedido para o chat privado, sem disparar uma carga pública."""
+    """Envio público limitado às três fontes; o clique apenas registra o pedido."""
     by_key = {source["source_key"]: source for source in sources}
-    st.caption("Selecione uma fonte, copie o pedido e envie no seu chat com o Sparks.")
-    labels = dict(sparks_refresh.SOURCES)
+    st.caption("O pedido entra na fila do Sparks. A carga não é imediata.")
     with st.container(border=True, gap="small", key="central_api_feed_compact"):
         for source_key, label in sparks_refresh.SOURCES:
             source = by_key.get(source_key) or {}
@@ -866,13 +865,26 @@ def _render_api_sources(sources):
                 checked_col.caption("Fonte indisponível na Central.")
             if action_col.button(
                 f"Solicitar · {label}", disabled=not source,
-                width="stretch", key=f"central_sparks_help_{source_key}",
+                width="stretch", key=f"central_sparks_public_{source_key}",
             ):
-                st.session_state["_central_sparks_chat_source"] = source_key
-    selected = st.session_state.get("_central_sparks_chat_source")
-    if selected in labels and selected in by_key:
-        st.caption("Copie a mensagem abaixo e envie no seu chat com o Sparks. Nada foi enviado por este botão.")
-        st.code(f"Sparks, atualize apenas a fonte {labels[selected]} na Central de APIs.", language=None)
+                result = sparks_refresh.request_update(
+                    source_key, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY
+                )
+                st.session_state["_central_sparks_public_receipt"] = (label, result)
+    if receipt := st.session_state.get("_central_sparks_public_receipt"):
+        label, result = receipt
+        if result == "queued":
+            st.success(f"{label}: pedido registrado. Ainda não foi atualizado.")
+        elif result == "already_active":
+            st.info(f"{label}: já há um pedido na fila ou em processamento.")
+        elif result == "cooldown":
+            st.info(f"{label}: houve um pedido recente. Aguarde 30 minutos antes de repetir.")
+        elif result == "limit":
+            st.info("A fila atingiu o limite temporário de pedidos. Tente mais tarde.")
+        elif result == "busy":
+            st.info("A fila está ocupada neste instante. Tente novamente em alguns segundos.")
+        else:
+            st.warning(f"{label}: não foi possível confirmar o pedido. Aguarde antes de tentar novamente.")
 
 
 def _render_feeding(sources):
