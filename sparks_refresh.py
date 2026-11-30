@@ -1,9 +1,23 @@
-"""Valida a solicitação do Monitor e enfileira, sem atualizar fontes diretamente."""
+"""Cliente da entrada pública da fila de atualizações; não atualiza as fontes."""
 from __future__ import annotations
 
-import hmac
-import re
-from typing import Any
+import json
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _post_queue(url: str, headers: dict, source: str) -> dict:
+    request = Request(url, data=json.dumps({'source': source}).encode('utf-8'),
+                      headers={**headers, 'Content-Type': 'application/json'}, method='POST')
+    with build_opener(_NoRedirect).open(request, timeout=8) as response:
+        if response.status != 200:
+            return {}
+        return json.loads(response.read(1024))
 
 SOURCES = (
     ("mes_pre_notas", "Pré-notas MES"),
@@ -11,25 +25,21 @@ SOURCES = (
     ("pmp", "PMP"),
 )
 SOURCE_KEYS = frozenset(key for key, _ in SOURCES)
-_PIN = re.compile(r"[0-9]{12,32}\Z")
+RESULTS = frozenset(("queued", "already_active", "cooldown", "limit", "busy"))
 
 
-def pin_configured(pin: str) -> bool:
-    return bool(_PIN.fullmatch(pin))
-
-
-def enqueue(client: Any, source_key: str, entered_pin: str, configured_pin: str) -> dict:
+def request_update(source_key: str, central_url: str, publishable_key: str) -> str:
     if source_key not in SOURCE_KEYS:
-        return {"result": "unsupported"}
-    if client is None or not pin_configured(configured_pin):
-        return {"result": "unavailable"}
-    approved = bool(_PIN.fullmatch(entered_pin)) and hmac.compare_digest(
-        entered_pin, configured_pin
-    )
-    response = client.rpc(
-        "setta_sparks_enqueue_refresh", {"p_source": source_key, "p_pin_ok": approved}
-    ).execute()
-    rows = response.data
-    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-        raise RuntimeError("Resposta de solicitação inesperada.")
-    return rows[0]
+        return "unsupported"
+    if not central_url or not publishable_key:
+        return "unavailable"
+    try:
+        payload = _post_queue(
+            f"{central_url.rstrip('/')}/functions/v1/setta-sparks-public-refresh",
+            {"apikey": publishable_key, "Authorization": f"Bearer {publishable_key}"},
+            source_key,
+        )
+        result = payload.get("result") if isinstance(payload, dict) else None
+        return result if isinstance(result, str) and result in RESULTS else "unavailable"
+    except (ValueError, OSError, URLError):
+        return "unavailable"
