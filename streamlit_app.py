@@ -853,10 +853,27 @@ def _render_api_sources(sources):
     """Enfileira uma única fonte após a confirmação do PIN no servidor."""
     by_key = {source["source_key"]: source for source in sources}
     pin = os.getenv("SETTA_SPARKS_REFRESH_PIN", "").strip()
-    enabled = sparks_refresh.pin_configured(pin) and store.supabase_enabled()
-    enabled = enabled and store.SUPABASE_URL.rstrip("/") == store.CENTRAL_SUPABASE_URL.rstrip("/")
-    if not enabled:
-        st.caption("Solicitações ao Sparks aguardam a configuração do PIN.")
+    pin_ready = sparks_refresh.pin_configured(pin)
+    queue_ready = (
+        store.supabase_enabled()
+        and store.SUPABASE_URL.rstrip("/") == store.CENTRAL_SUPABASE_URL.rstrip("/")
+    )
+    enabled = pin_ready and queue_ready
+    if not pin_ready:
+        if pin:
+            st.warning("O PIN de atualização configurado é inválido. Use de 12 a 32 dígitos.")
+        else:
+            st.info("O campo do PIN está bloqueado até a configuração inicial.")
+        st.caption(
+            'No Streamlit, abra Manage app → Settings → Secrets e salve '
+            '`SETTA_SPARKS_REFRESH_PIN = "SEU_PIN"` antes de qualquer seção `[...]`. '
+            'Use de 12 a 32 dígitos aleatórios, entre aspas. Depois recarregue esta página.'
+        )
+    if not queue_ready:
+        st.warning(
+            "A conexão de envio da fila de solicitações não está configurada nesta instalação. "
+            "O envio manual continua disponível."
+        )
     with st.form("central_sparks_refresh_form", clear_on_submit=True, enter_to_submit=False, border=False):
         entered = st.text_input(
             "PIN DE ATUALIZAÇÃO", type="password", disabled=not enabled,
