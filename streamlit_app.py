@@ -33,6 +33,7 @@ from streamlit_autorefresh import st_autorefresh
 
 import data_store as store
 import monitor_logic as monitor
+import sparks_refresh
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
 from ui import api_card, derived_card, inject_css, kpi_grid, logo_html, section_band, source_card
 import ui as ui_components
@@ -848,8 +849,58 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
                 st.info(msg)
 
 
+def _render_api_sources(sources):
+    """Enfileira uma única fonte após a confirmação do PIN no servidor."""
+    by_key = {source["source_key"]: source for source in sources}
+    pin = os.getenv("SETTA_SPARKS_REFRESH_PIN", "").strip()
+    enabled = sparks_refresh.pin_configured(pin) and store.supabase_enabled()
+    enabled = enabled and store.SUPABASE_URL.rstrip("/") == store.CENTRAL_SUPABASE_URL.rstrip("/")
+    if not enabled:
+        st.caption("Solicitações ao Sparks aguardam a configuração do PIN.")
+    with st.form("central_sparks_refresh_form", clear_on_submit=True, enter_to_submit=False, border=False):
+        entered = st.text_input(
+            "PIN DE ATUALIZAÇÃO", type="password", disabled=not enabled,
+            help="O PIN vale apenas para as solicitações ao Sparks e não é gravado no pedido.",
+        )
+        selected = None
+        for source_key, label in sparks_refresh.SOURCES:
+            source = by_key.get(source_key) or {}
+            with st.container(border=True, key=f"central_api_feed_{source_key}"):
+                st.markdown(f"**{label}**")
+                if source:
+                    checked = store.format_dt(source.get("last_received_at") or source.get("last_update_at"))
+                    st.caption(f"Última conferência: {checked}")
+                else:
+                    st.caption("Fonte indisponível na Central.")
+                if st.form_submit_button(
+                    f"Solicitar atualização · {label}", disabled=not (enabled and source),
+                    width="stretch", key=f"central_sparks_request_{source_key}",
+                ):
+                    selected = source_key
+    if not selected or not enabled:
+        return
+    try:
+        result = sparks_refresh.enqueue(store.get_client(), selected, entered, pin)
+    except Exception:
+        st.error("Não foi possível confirmar a solicitação na Central. Consulte antes de reenviar.")
+        return
+    status = result.get("result")
+    if status == "queued":
+        st.success("Solicitação registrada para o Sparks. A base ainda não foi atualizada.")
+    elif status == "already_active":
+        st.info("Já há uma solicitação desta fonte em andamento. Não foi criada outra.")
+    elif status == "cooldown":
+        st.info("Já houve um pedido recente para esta fonte. Aguarde antes de repetir.")
+    elif status == "invalid_pin":
+        st.warning("PIN não reconhecido. Nenhuma solicitação foi registrada.")
+    elif status == "locked":
+        st.warning("Solicitações neste momento estão bloqueadas. Aguarde alguns minutos.")
+    else:
+        st.warning("Não foi possível registrar a solicitação.")
+
+
 def _render_feeding(sources):
-    section_band("ALIMENTAÇÃO", "Enviar arquivos", "")
+    section_band("ALIMENTAÇÃO", "Atualizar fontes", "")
     source_map = {
         f"{item['name']} · {item['source_system']}": item
         for item in sources if item.get("source_key") != "movimentacao"
@@ -858,11 +909,13 @@ def _render_feeding(sources):
         st.success(receipt)
 
     mode = st.segmented_control(
-        "Tipo de envio", ["PRÉ-NOTAS MES", "ENVIO MANUAL"],
-        default="PRÉ-NOTAS MES", required=True, key="central_feed_mode",
+        "Tipo de envio", ["APIs", "ENVIO MANUAL"],
+        default="APIs", required=True, key="central_feed_mode_v2",
         label_visibility="collapsed",
     )
-    if mode == "PRÉ-NOTAS MES":
+    if mode == "APIs":
+        _render_api_sources(sources)
+        st.markdown("**Envio de contingência · Pré-notas MES**")
         selected_sources = [item for item in sources if item.get("source_key") == "mes_pre_notas"]
         st.caption("Conferência de nota fiscal no MES · sem filtro de data · status Pré-nota lançada.")
     else:
@@ -1255,3 +1308,4 @@ st.markdown(
     '<div class="footer">SETTA · Monitor de APIs e Central de Dados</div>',
     unsafe_allow_html=True,
 )
+
