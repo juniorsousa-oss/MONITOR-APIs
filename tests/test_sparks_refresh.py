@@ -1,66 +1,58 @@
 import ast
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import patch
 
 import sparks_refresh
 
 ROOT = Path(__file__).resolve().parents[1]
-FAKE_PIN = "073492385612"
 
 
 class SparksRefreshTests(unittest.TestCase):
-    def setUp(self):
-        self.client = MagicMock()
-        self.client.rpc.return_value.execute.return_value = SimpleNamespace(
-            data=[{"result": "queued", "request_id": "stub"}]
-        )
-
-    def test_sends_one_allowed_source_without_sending_the_pin(self):
+    def test_three_sources_use_only_public_queue(self):
         for source in sparks_refresh.SOURCE_KEYS:
-            with self.subTest(source=source):
-                result = sparks_refresh.enqueue(self.client, source, FAKE_PIN, FAKE_PIN)
-                self.assertEqual(result["result"], "queued")
-                self.client.rpc.assert_called_with("setta_sparks_enqueue_refresh",
-                    {"p_source": source, "p_pin_ok": True})
-                self.assertNotIn(FAKE_PIN, repr(self.client.rpc.call_args))
+            with self.subTest(source=source), patch("sparks_refresh._post_queue") as send:
+                send.return_value = {"result": "queued"}
+                self.assertEqual(sparks_refresh.request_update(source, "https://example.test/", "anon"), "queued")
+                send.assert_called_once_with(
+                    "https://example.test/functions/v1/setta-sparks-public-refresh",
+                    {"apikey": "anon", "Authorization": "Bearer anon"},
+                    source,
+                )
 
-    def test_invalid_pin_is_rejected_without_recording_secret(self):
-        self.client.rpc.return_value.execute.return_value.data = [{"result": "invalid_pin"}]
-        result = sparks_refresh.enqueue(self.client, "pmp", "0" * 12, FAKE_PIN)
-        self.assertEqual(result["result"], "invalid_pin")
-        self.client.rpc.assert_called_once_with("setta_sparks_enqueue_refresh",
-            {"p_source": "pmp", "p_pin_ok": False})
+    @patch("sparks_refresh._post_queue")
+    def test_unknown_source_and_empty_config_do_not_call_queue(self, send):
+        self.assertEqual(sparks_refresh.request_update("analitico", "x", "anon"), "unsupported")
+        self.assertEqual(sparks_refresh.request_update("pmp", "x", ""), "unavailable")
+        send.assert_not_called()
 
-    def test_disallowed_source_and_missing_configuration_never_call_rpc(self):
-        self.assertEqual(sparks_refresh.enqueue(self.client, "analitico", FAKE_PIN, FAKE_PIN)["result"],
-                         "unsupported")
-        self.assertEqual(sparks_refresh.enqueue(self.client, "pmp", "1234", "1234")["result"],
-                         "unavailable")
-        self.client.rpc.assert_not_called()
-
-    def test_bad_receipt_is_not_reported_as_success(self):
-        self.client.rpc.return_value.execute.return_value.data = []
-        with self.assertRaises(RuntimeError):
-            sparks_refresh.enqueue(self.client, "pmp", FAKE_PIN, FAKE_PIN)
+    @patch("sparks_refresh._post_queue")
+    def test_only_known_receipts_count_and_no_retry(self, send):
+        for result in ("already_active", "cooldown", "limit", "busy"):
+            send.return_value = {"result": result}
+            self.assertEqual(sparks_refresh.request_update("pmp", "x", "anon"), result)
+        send.return_value = {"result": ["queued"]}
+        self.assertEqual(sparks_refresh.request_update("pmp", "x", "anon"), "unavailable")
+        send.reset_mock(side_effect=True)
+        send.side_effect = TimeoutError
+        self.assertEqual(sparks_refresh.request_update("pmp", "x", "anon"), "unavailable")
+        send.assert_called_once()
 
     def test_ui_preserves_manual_and_pre_note_fallback(self):
         tree = ast.parse((ROOT / "streamlit_app.py").read_text())
         funcs = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
-        self.assertIn("['APIs', 'ENVIO MANUAL']", funcs["_render_feeding"])
         feeding = funcs["_render_feeding"]
+        self.assertIn("['APIs', 'ENVIO MANUAL']", feeding)
         self.assertIn("list(source_map)", feeding)
         self.assertIn("Contingência MES", feeding)
         self.assertIn("'mes_pre_notas'", feeding)
         self.assertIn("'xlsx'", feeding)
         public_ui = funcs["_render_api_sources"]
         self.assertIn("central_api_feed_compact", public_ui)
-        self.assertIn("no seu chat com o Sparks", public_ui)
-        self.assertIn("Nada foi enviado", public_ui)
-        self.assertNotIn("enqueue(", public_ui)
+        self.assertIn("request_update(", public_ui)
         self.assertNotIn("text_input(", public_ui)
         self.assertNotIn("get_client(", public_ui)
+        self.assertNotIn("SERVICE_ROLE", public_ui)
         ui_tree = ast.parse(feeding).body[0]
         mode_guard = next(n for n in ui_tree.body if isinstance(n, ast.If)
                           and "mode == 'APIs'" in ast.unparse(n.test))
