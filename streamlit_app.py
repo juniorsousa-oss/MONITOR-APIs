@@ -850,70 +850,29 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
 
 
 def _render_api_sources(sources):
-    """Enfileira uma única fonte após a confirmação do PIN no servidor."""
+    """Prepara um pedido para o chat privado, sem disparar uma carga pública."""
     by_key = {source["source_key"]: source for source in sources}
-    pin = os.getenv("SETTA_SPARKS_REFRESH_PIN", "").strip()
-    pin_ready = sparks_refresh.pin_configured(pin)
-    queue_ready = (
-        store.supabase_enabled()
-        and store.SUPABASE_URL.rstrip("/") == store.CENTRAL_SUPABASE_URL.rstrip("/")
-    )
-    enabled = pin_ready and queue_ready
-    if not pin_ready:
-        if pin:
-            st.warning("O PIN de atualização configurado é inválido. Use de 12 a 32 dígitos.")
-        else:
-            st.info("O campo do PIN está bloqueado até a configuração inicial.")
-        st.caption(
-            'No Streamlit, abra Manage app → Settings → Secrets e salve '
-            '`SETTA_SPARKS_REFRESH_PIN = "SEU_PIN"` antes de qualquer seção `[...]`. '
-            'Use de 12 a 32 dígitos aleatórios, entre aspas. Depois recarregue esta página.'
-        )
-    if not queue_ready:
-        st.warning(
-            "A conexão de envio da fila de solicitações não está configurada nesta instalação. "
-            "O envio manual continua disponível."
-        )
-    with st.form("central_sparks_refresh_form", clear_on_submit=True, enter_to_submit=False, border=False):
-        entered = st.text_input(
-            "PIN DE ATUALIZAÇÃO", type="password", disabled=not enabled,
-            help="O PIN vale apenas para as solicitações ao Sparks e não é gravado no pedido.",
-        )
-        selected = None
+    st.caption("Selecione uma fonte, copie o pedido e envie no seu chat com o Sparks.")
+    labels = dict(sparks_refresh.SOURCES)
+    with st.container(border=True, gap="small", key="central_api_feed_compact"):
         for source_key, label in sparks_refresh.SOURCES:
             source = by_key.get(source_key) or {}
-            with st.container(border=True, key=f"central_api_feed_{source_key}"):
-                st.markdown(f"**{label}**")
-                if source:
-                    checked = store.format_dt(source.get("last_received_at") or source.get("last_update_at"))
-                    st.caption(f"Última conferência: {checked}")
-                else:
-                    st.caption("Fonte indisponível na Central.")
-                if st.form_submit_button(
-                    f"Solicitar atualização · {label}", disabled=not (enabled and source),
-                    width="stretch", key=f"central_sparks_request_{source_key}",
-                ):
-                    selected = source_key
-    if not selected or not enabled:
-        return
-    try:
-        result = sparks_refresh.enqueue(store.get_client(), selected, entered, pin)
-    except Exception:
-        st.error("Não foi possível confirmar a solicitação na Central. Consulte antes de reenviar.")
-        return
-    status = result.get("result")
-    if status == "queued":
-        st.success("Solicitação registrada para o Sparks. A base ainda não foi atualizada.")
-    elif status == "already_active":
-        st.info("Já há uma solicitação desta fonte em andamento. Não foi criada outra.")
-    elif status == "cooldown":
-        st.info("Já houve um pedido recente para esta fonte. Aguarde antes de repetir.")
-    elif status == "invalid_pin":
-        st.warning("PIN não reconhecido. Nenhuma solicitação foi registrada.")
-    elif status == "locked":
-        st.warning("Solicitações neste momento estão bloqueadas. Aguarde alguns minutos.")
-    else:
-        st.warning("Não foi possível registrar a solicitação.")
+            name_col, checked_col, action_col = st.columns([2, 3, 2], gap="small", vertical_alignment="center")
+            name_col.markdown(f"**{label}**")
+            if source:
+                checked = store.format_dt(source.get("last_received_at") or source.get("last_update_at"))
+                checked_col.caption(f"Última conferência: {checked}")
+            else:
+                checked_col.caption("Fonte indisponível na Central.")
+            if action_col.button(
+                f"Solicitar · {label}", disabled=not source,
+                width="stretch", key=f"central_sparks_help_{source_key}",
+            ):
+                st.session_state["_central_sparks_chat_source"] = source_key
+    selected = st.session_state.get("_central_sparks_chat_source")
+    if selected in labels and selected in by_key:
+        st.caption("Copie a mensagem abaixo e envie no seu chat com o Sparks. Nada foi enviado por este botão.")
+        st.code(f"Sparks, atualize apenas a fonte {labels[selected]} na Central de APIs.", language=None)
 
 
 def _render_feeding(sources):
@@ -932,18 +891,14 @@ def _render_feeding(sources):
     )
     if mode == "APIs":
         _render_api_sources(sources)
-        st.markdown("**Envio de contingência · Pré-notas MES**")
-        selected_sources = [item for item in sources if item.get("source_key") == "mes_pre_notas"]
-        st.caption("Conferência de nota fiscal no MES · sem filtro de data · status Pré-nota lançada.")
-    else:
-        manual = {label: item for label, item in source_map.items()
-                  if item.get("source_key") != "mes_pre_notas"}
-        selected_labels = st.multiselect(
-            "FONTES A ATUALIZAR", list(manual),
-            placeholder="Selecione as fontes para enviar",
-            key="central_feed_manual_sources",
-        )
-        selected_sources = [manual[label] for label in selected_labels]
+        return
+
+    selected_labels = st.multiselect(
+        "FONTES A ATUALIZAR", list(source_map),
+        placeholder="Selecione as fontes para enviar",
+        key="central_feed_manual_sources",
+    )
+    selected_sources = [source_map[label] for label in selected_labels]
     uploads = {}
 
     for source in selected_sources:
@@ -952,6 +907,11 @@ def _render_feeding(sources):
             f"**{source['name']}** · {source['source_system']} · "
             f"última conferência {store.format_dt(source.get('last_received_at') or source.get('last_update_at'))}"
         )
+        if source_key == "mes_pre_notas":
+            st.caption(
+                "Contingência MES: exporte Conferência de nota fiscal sem filtro de data, "
+                "somente com status Pré-nota lançada."
+            )
         uploaded = st.file_uploader(
             f"ARQUIVO — {source['name']}",
             type=(["xlsx"] if source_key == "mes_pre_notas" else
