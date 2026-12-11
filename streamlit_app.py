@@ -34,6 +34,7 @@ from streamlit_autorefresh import st_autorefresh
 import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
+from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS, validate_planning_upload
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
 from ui import api_card, derived_card, inject_css, kpi_grid, logo_html, section_band, source_card
 import ui as ui_components
@@ -912,6 +913,7 @@ def _render_feeding(sources):
     )
     selected_sources = [source_map[label] for label in selected_labels]
     uploads = {}
+    invalid_sources = set()
 
     for source in selected_sources:
         source_key = source["source_key"]
@@ -928,6 +930,7 @@ def _render_feeding(sources):
             f"ARQUIVO — {source['name']}",
             type=(["xlsx"] if source_key == "mes_pre_notas" else
                   ["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
+                  list(PLANNING_EXTENSIONS) if source_key in PLANNING_SHEETS else
                   ["xlsx", "xls", "xlsm", "xltx", "csv", "xml", "txt", "json"]),
             accept_multiple_files=False,
             key=f"central_batch_upload_{source_key}",
@@ -935,6 +938,12 @@ def _render_feeding(sources):
         )
         if uploaded is not None:
             raw = uploaded.getvalue()
+            try:
+                validate_planning_upload(source_key, uploaded.name, raw)
+            except ValueError as exc:
+                st.error(str(exc))
+                invalid_sources.add(source_key)
+                continue
             uploads[source_key] = {
                 "source": source,
                 "file": uploaded,
@@ -948,9 +957,12 @@ def _render_feeding(sources):
             missing = [
                 source["name"]
                 for source in selected_sources
-                if source["source_key"] not in uploads
+                if source["source_key"] not in uploads and source["source_key"] not in invalid_sources
             ]
-            st.caption("AGUARDANDO ARQUIVO: " + " • ".join(missing))
+            if missing:
+                st.caption("AGUARDANDO ARQUIVO: " + " • ".join(missing))
+            if invalid_sources:
+                st.caption("Corrija ou remova a fonte com erro para atualizar o lote. Nenhuma fonte foi publicada.")
 
         if st.button(
             "ATUALIZAR FONTES",
