@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from mes_pre_notas import validate_sheets as validate_mes_pre_notas_sheets
 from mes_refresh_flow import DAILY_ROUTINE_LABEL
+from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS, validate_planning_matrix
 
 TZ = ZoneInfo("America/Sao_Paulo")
 ROOT = Path(__file__).parent
@@ -1954,8 +1955,11 @@ def build_normalized_source(
         return _build_closing_movement_pack(str(source_key).strip().lower(), file_name, raw)
     suffix = Path(str(file_name or "").lower()).suffix
     sheets: list[dict[str, Any]] = []
+    source_kind = str(source_key).strip().lower()
+    if source_kind in PLANNING_SHEETS and suffix.lstrip(".") not in PLANNING_EXTENSIONS:
+        raise ValueError(f"{source_kind.upper()}: use a planilha Excel original (.xlsx, .xlsm ou .xltx).")
 
-    if str(source_key).strip().lower() == "mes_pre_notas" and suffix != ".xlsx":
+    if source_kind == "mes_pre_notas" and suffix != ".xlsx":
         raise ValueError("Use o Excel .xlsx exportado pelo MES.")
 
     if suffix in {".xlsx", ".xlsm", ".xltx"}:
@@ -2013,6 +2017,8 @@ def build_normalized_source(
 
     if str(source_key).strip().lower() == "mes_pre_notas":
         validate_mes_pre_notas_sheets(sheets)
+
+    validate_planning_matrix(source_kind, sheets)
 
     if str(source_key).strip().lower() == "movimentacao":
         if not sheets or not (sheets[0].get("rows") or []):
@@ -2192,7 +2198,7 @@ def save_report(
     pre_normalized: bytes | None = None
     pre_normalized_rows = 0
     source_kind = str(source_key).strip().lower()
-    if source_kind in {"movimentacao", "relatorio_geral", "mes_pre_notas"} | CLOSING_MOVEMENT_KEYS:
+    if source_kind in {"movimentacao", "relatorio_geral", "mes_pre_notas"} | CLOSING_MOVEMENT_KEYS | PLANNING_SHEETS.keys():
         pre_normalized, pre_normalized_rows = build_normalized_source(
             source_key,
             file_name,
