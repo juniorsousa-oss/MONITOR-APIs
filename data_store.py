@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from mes_pre_notas import validate_sheets as validate_mes_pre_notas_sheets
 from mes_refresh_flow import DAILY_ROUTINE_LABEL
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS, validate_planning_matrix
+from source_contracts import validate_spreadsheet
 
 TZ = ZoneInfo("America/Sao_Paulo")
 ROOT = Path(__file__).parent
@@ -1859,7 +1860,10 @@ def _read_xlsx_streaming(raw: bytes) -> list[dict[str, Any]]:
 CLOSING_MOVEMENT_KEYS = frozenset(CLOSING_SOURCE_ORDER)
 
 
-def _build_closing_movement_pack(source_key: str, file_name: str, raw: bytes) -> tuple[bytes, int]:
+def _build_closing_movement_pack(
+    source_key: str, file_name: str, raw: bytes, *, strict_layout: bool = False,
+    validate_only: bool = False,
+) -> tuple[bytes, int]:
     if Path(file_name.lower()).suffix not in {".xlsx", ".xltx"}:
         raise ValueError("OPS e KARDEX exigem o relatório original XLSX/XLTX.")
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -1932,6 +1936,10 @@ def _build_closing_movement_pack(source_key: str, file_name: str, raw: bytes) ->
             })
     if not header_found or not records:
         raise ValueError("Relatório sem cabeçalho ou movimentos válidos para " + source_key.upper())
+    if strict_layout:
+        validate_spreadsheet(source_key, sheets)
+    if validate_only:
+        return b"", records
     payload = {
         "format": "SETTA_SOURCE_V1", "source_key": source_key, "file_name": file_name,
         "profile": "CLOSING_XML_VALUES_V1", "source_sha256": hashlib.sha256(raw).hexdigest(),
@@ -1945,6 +1953,9 @@ def build_normalized_source(
     source_key: str,
     file_name: str,
     raw: bytes,
+    *,
+    strict_layout: bool = False,
+    validate_only: bool = False,
 ) -> tuple[bytes, int]:
     """Converte a fonte uma única vez para o pacote técnico SETTA_SOURCE_V1.
 
@@ -1952,7 +1963,10 @@ def build_normalized_source(
     usam a representação técnica e só recorrem ao bruto como contingência.
     """
     if str(source_key).strip().lower() in CLOSING_MOVEMENT_KEYS:
-        return _build_closing_movement_pack(str(source_key).strip().lower(), file_name, raw)
+        return _build_closing_movement_pack(
+            str(source_key).strip().lower(), file_name, raw,
+            strict_layout=strict_layout, validate_only=validate_only,
+        )
     suffix = Path(str(file_name or "").lower()).suffix
     sheets: list[dict[str, Any]] = []
     source_kind = str(source_key).strip().lower()
@@ -2013,6 +2027,8 @@ def build_normalized_source(
             }
         )
     else:
+        if strict_layout:
+            raise ValueError(f"{source_kind.upper()}: formato não suportado como planilha.")
         return b"", 0
 
     if str(source_key).strip().lower() == "mes_pre_notas":
@@ -2057,6 +2073,12 @@ def build_normalized_source(
                 + "; ".join(erros)
             )
 
+    if strict_layout:
+        validate_spreadsheet(source_kind, sheets)
+    row_count = sum(int(sheet["row_count"]) for sheet in sheets)
+    if validate_only:
+        return b"", row_count
+
     payload = {
         "format": "SETTA_SOURCE_V1",
         "source_key": str(source_key),
@@ -2070,7 +2092,7 @@ def build_normalized_source(
         default=str,
     ).encode("utf-8")
     normalized = gzip.compress(encoded, compresslevel=6)
-    return normalized, sum(int(sheet["row_count"]) for sheet in sheets)
+    return normalized, row_count
 
 
 
@@ -2183,31 +2205,18 @@ def save_report(
     origin: str = "UPLOAD",
     max_attempts: int = 3,
 ) -> dict:
-    """Publica o bruto primeiro e normaliza depois.
-
-    Isso evita que uma planilha grande bloqueie a atualização da fonte antes
-    de o arquivo original ser salvo. Se a normalização falhar, o bruto fica
-    registrado e uma nova tentativa faz apenas o backfill técnico.
-    """
+    """Valida e normaliza em memória antes de preparar qualquer publicação."""
     attempts = max(1, int(max_attempts or 1))
     last_error: Exception | None = None
     committed: dict[str, Any] | None = None
-
-    # Valida fontes críticas ANTES do source_commit. Em especial, um Geral sem
-    # Batch/Lote impossibilita a Conferência de Baixas (OP + produto + lote).
-    pre_normalized: bytes | None = None
-    pre_normalized_rows = 0
-    source_kind = str(source_key).strip().lower()
-    if source_kind in {"movimentacao", "relatorio_geral", "mes_pre_notas"} | CLOSING_MOVEMENT_KEYS | PLANNING_SHEETS.keys():
-        pre_normalized, pre_normalized_rows = build_normalized_source(
-            source_key,
-            file_name,
-            raw,
-        )
-        if not pre_normalized:
-            raise ValueError(f"{source_kind.upper()} não pôde ser normalizado.")
-        if source_kind == "relatorio_geral":
-            _validar_lote_relatorio_geral(pre_normalized)
+    normalized, normalized_rows = build_normalized_source(
+        source_key, file_name, raw, strict_layout=True,
+    )
+    if not normalized:
+        raise ValueError(f"{source_key.upper()} não pôde ser normalizado.")
+    if source_key.strip().lower() == "relatorio_geral":
+        _validar_lote_relatorio_geral(normalized)
+    rows_count = rows_count or normalized_rows
 
     # 1) Salva imediatamente o original e registra a nova versão.
     for attempt in range(1, attempts + 1):
@@ -2251,26 +2260,6 @@ def save_report(
         raise RuntimeError(
             f"Falha ao publicar {source_key} após {attempts} tentativa(s): {last_error}"
         ) from last_error
-
-    # 2) Converte uma única vez usando leitura streaming/limitada.
-    try:
-        if pre_normalized is not None:
-            normalized, normalized_rows = pre_normalized, pre_normalized_rows
-        else:
-            normalized, normalized_rows = build_normalized_source(
-                source_key,
-                file_name,
-                raw,
-            )
-        if not normalized:
-            raise ValueError(
-                f"A fonte {source_key} precisa ser tabular para entrar na Central normalizada."
-            )
-    except Exception as exc:
-        raise RuntimeError(
-            "Arquivo bruto salvo e versão atualizada, mas a normalização "
-            f"técnica não foi concluída: {exc}"
-        ) from exc
 
     normalized_error: Exception | None = None
     for attempt in range(1, attempts + 1):
