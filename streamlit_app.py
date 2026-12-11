@@ -34,7 +34,7 @@ from streamlit_autorefresh import st_autorefresh
 import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
-from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS, validate_planning_upload
+from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
 from ui import api_card, derived_card, inject_css, kpi_grid, logo_html, section_band, source_card
 import ui as ui_components
@@ -914,6 +914,10 @@ def _render_feeding(sources):
     selected_sources = [source_map[label] for label in selected_labels]
     uploads = {}
     invalid_sources = set()
+    checks = st.session_state.setdefault("_central_layout_checks_v2", {})
+    for key in tuple(checks):
+        if key not in {item["source_key"] for item in selected_sources}:
+            checks.pop(key, None)
 
     for source in selected_sources:
         source_key = source["source_key"]
@@ -931,24 +935,36 @@ def _render_feeding(sources):
             type=(["xlsx"] if source_key == "mes_pre_notas" else
                   ["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
                   list(PLANNING_EXTENSIONS) if source_key in PLANNING_SHEETS else
-                  ["xlsx", "xls", "xlsm", "xltx", "csv", "xml", "txt", "json"]),
+                  ["xlsx", "xls", "xlsm", "xltx", "csv"]),
             accept_multiple_files=False,
             key=f"central_batch_upload_{source_key}",
             label_visibility="collapsed",
         )
         if uploaded is not None:
             raw = uploaded.getvalue()
-            try:
-                validate_planning_upload(source_key, uploaded.name, raw)
-            except ValueError as exc:
-                st.error(str(exc))
+            stamp = (uploaded.name, hashlib.sha256(raw).hexdigest())
+            prior = checks.get(source_key)
+            if not prior or prior[0] != stamp:
+                with st.spinner(f"Validando a planilha de {source['name']}..."):
+                    try:
+                        _, count = store.build_normalized_source(
+                            source_key, uploaded.name, raw, strict_layout=True, validate_only=True,
+                        )
+                        prior = (stamp, count, "")
+                    except ValueError as exc:
+                        prior = (stamp, 0, str(exc))
+                    except Exception:
+                        prior = (stamp, 0, f"{source['name']}: arquivo ilegível ou incompatível com a fonte.")
+                checks[source_key] = prior
+            if prior[2]:
+                st.error(prior[2])
                 invalid_sources.add(source_key)
                 continue
             uploads[source_key] = {
                 "source": source,
                 "file": uploaded,
                 "raw": raw,
-                "rows_count": _count_rows(uploaded.name, raw),
+                "rows_count": prior[1],
             }
 
     if selected_sources:

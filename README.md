@@ -278,3 +278,18 @@ distintas. O worker periódico pode atrasar em função da fila do GitHub.
 O botão manual não aguarda o processamento derivado. A fonte anterior
 permanece disponível em histórico de versões, e em erros estruturais
 o código protege a versão atual.
+
+### Validação de planilhas antes da carga
+
+Em **Banco de Dados → Alimentação → Envio Manual**, a Central compara o arquivo
+ao contrato da fonte ao selecioná-lo. O contrato identifica a aba e o cabeçalho,
+confere posição quando o leitor usa colunas fixas, rejeita colunas obrigatórias
+ausentes ou ambíguas e verifica datas e quantidades nos campos tipados. A Central
+bloqueia o botão até corrigir a planilha ou remover a fonte inválida do lote.
+No servidor, a mesma validação acontece antes de preparar o upload e publicar uma
+nova versão. Relatórios que entram por integrações externas sem passar pelo
+Monitor, como o PMP automático em JSON, não usam o formulário de planilhas.
+
+O catálogo de contratos fica em `source_contracts.py`. Ao incluir uma fonte ou
+mudar o modelo de origem, confira os leitores consumidores e atualize o contrato
+e seus testes antes de publicar.
