@@ -127,10 +127,9 @@ class SourceContractTest(TestCase):
         from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 
         tree = ast.parse(Path(__file__).resolve().parents[1].joinpath("streamlit_app.py").read_text())
-        feed = next(node for node in tree.body if getattr(node, "name", None) == "_render_feeding")
+        feed = next(node for node in tree.body if getattr(node, "name", None) == "_render_manual_feeding")
         ui = MagicMock()
         ui.session_state = {}
-        ui.segmented_control.return_value = "ENVIO MANUAL"
         ui.multiselect.return_value = ["ANALÍTICO · ERP", "NF · ERP"]
         test_files = [
             report("analitico", edit={"H": "VALOR EM ESTOQUE", "K": "SALDO EM ESTOQUE"}),
@@ -144,11 +143,13 @@ class SourceContractTest(TestCase):
         scope = dict(st=ui, section_band=MagicMock(), store=store, hashlib=hashlib,
                      PLANNING_EXTENSIONS=PLANNING_EXTENSIONS, PLANNING_SHEETS=PLANNING_SHEETS)
         exec(compile(ast.Module(body=[feed], type_ignores=[]), "<alimentacao>", "exec"), scope)
+        actor = MagicMock()
         with patch.object(store, "central_api_call") as call:
-            scope["_render_feeding"]([
+            scope["_render_manual_feeding"]([
                 dict(source_key="analitico", name="ANALÍTICO", source_system="ERP"),
                 dict(source_key="nf", name="NF", source_system="ERP"),
-            ])
+            ], actor)
+        actor.mutate.assert_not_called()
         self.assertTrue(ui.button.call_args.kwargs["disabled"])
         self.assertIn('H: "SALDO EM ESTOQUE" está em K', ui.error.call_args.args[0])
         call.assert_not_called()

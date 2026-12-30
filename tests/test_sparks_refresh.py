@@ -41,8 +41,7 @@ class SparksRefreshTests(unittest.TestCase):
     def test_ui_preserves_manual_and_pre_note_fallback(self):
         tree = ast.parse((ROOT / "streamlit_app.py").read_text())
         funcs = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
-        feeding = funcs["_render_feeding"]
-        self.assertIn("['APIs', 'ENVIO MANUAL']", feeding)
+        feeding = funcs["_render_manual_feeding"]
         self.assertIn("list(source_map)", feeding)
         self.assertIn("Contingência MES", feeding)
         self.assertIn("'mes_pre_notas'", feeding)
@@ -53,10 +52,10 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertNotIn("text_input(", public_ui)
         self.assertNotIn("get_client(", public_ui)
         self.assertNotIn("SERVICE_ROLE", public_ui)
-        ui_tree = ast.parse(feeding).body[0]
-        mode_guard = next(n for n in ui_tree.body if isinstance(n, ast.If)
-                          and "mode == 'APIs'" in ast.unparse(n.test))
-        self.assertIsInstance(mode_guard.body[-1], ast.Return)
+        self.assertIn("source_keys={'relatorio_geral', 'pmp'}", funcs["_render_api_view"])
+        self.assertIn("source_keys={'mes_pre_notas'}", funcs["_render_pre_notes_view"])
+        self.assertIn("_render_manual_feeding(sources, actor)", funcs["render_database"])
+
 
 
 if __name__ == "__main__":
