@@ -2208,9 +2208,6 @@ def save_report(
     max_attempts: int = 3,
 ) -> dict:
     """Valida e normaliza em memória antes de preparar qualquer publicação."""
-    attempts = max(1, int(max_attempts or 1))
-    last_error: Exception | None = None
-    committed: dict[str, Any] | None = None
     normalized, normalized_rows = build_normalized_source(
         source_key, file_name, raw, strict_layout=True,
     )
@@ -2218,6 +2215,33 @@ def save_report(
         raise ValueError(f"{source_key.upper()} não pôde ser normalizado.")
     if source_key.strip().lower() == "relatorio_geral":
         _validar_lote_relatorio_geral(normalized)
+    return _save_validated_report(
+        source_key, file_name, raw, normalized, normalized_rows,
+        rows_count=rows_count, origin=origin, max_attempts=max_attempts,
+    )
+
+
+def _save_validated_report(
+    source_key: str,
+    file_name: str,
+    raw: bytes,
+    normalized: bytes,
+    normalized_rows: int,
+    *,
+    rows_count: int = 0,
+    origin: str = "UPLOAD",
+    max_attempts: int = 3,
+) -> dict:
+    """Publicação interna; exige o pacote técnico já validado nesta execução.
+
+    O fluxo público de notas e o fluxo geral compartilham a mesma publicação.
+    Nenhum arquivo novo é enviado sem contrato validado.
+    """
+    if not normalized or normalized_rows <= 0:
+        raise ValueError(f"{source_key.upper()} não pôde ser normalizado.")
+    attempts = max(1, int(max_attempts or 1))
+    last_error: Exception | None = None
+    committed: dict[str, Any] | None = None
     rows_count = rows_count or normalized_rows
 
     # 1) Salva imediatamente o original e registra a nova versão.
@@ -2297,8 +2321,11 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
         if source_key != "nf":
             raise ValueError("Planilha XML permitida apenas no relatório NF/STSUP01.")
         file_name, raw = convert_stsup01_xml(file_name, raw)
-    _, count = build_normalized_source(source_key, file_name, raw, strict_layout=True, validate_only=True)
-    if count <= 0:
+    # Valida e serializa uma vez; o salvamento reutiliza exatamente o pacote
+    # obtido do arquivo convertido. A leitura completa duplicada do XLSX
+    # era relevante para relatórios STSUP01 XML de dezenas de megabytes.
+    normalized, count = build_normalized_source(source_key, file_name, raw, strict_layout=True)
+    if not normalized or count <= 0:
         raise ValueError("Arquivo sem registros. A base anterior foi preservada.")
     # Serializa os envios simultâneos pela mesma fonte na instância do Monitor.
     with _PUBLIC_NF_LOCKS[source_key]:
@@ -2312,8 +2339,10 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
                 return f"Arquivo idêntico (v{current.get('version') or 0}); conferência registrada."
             backfill_normalized_source(source_key)
             return f"Formato técnico atualizado para v{current.get('version') or 0}."
-        result = save_report(source_key, file_name, raw, rows_count=count,
-                             origin="MONITOR PRE-NOTAS", max_attempts=3)
+        result = _save_validated_report(
+            source_key, file_name, raw, normalized, count, rows_count=count,
+            origin="MONITOR PRE-NOTAS", max_attempts=3,
+        )
         return f"{'XML convertido e publicado' if converted_xml else 'Arquivo publicado e normalizado'} · v{result.get('version') or 0} · {count} registros."
 
 

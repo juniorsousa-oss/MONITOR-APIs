@@ -10,7 +10,7 @@ from test_database_views import load_functions
 
 class FiscalReportTests(unittest.TestCase):
     def test_public_allowlist_before_any_write(self):
-        with patch.object(store,"build_normalized_source") as validation, patch.object(store,"save_report") as save:
+        with patch.object(store,"build_normalized_source") as validation, patch.object(store,"_save_validated_report") as save:
             for key in ("relatorio_geral","pc","pmp","pre_nota","cadastros"):
                 with self.assertRaises(ValueError):
                     store.save_public_nf_report(key,"file.xlsx",b"raw")
@@ -22,10 +22,10 @@ class FiscalReportTests(unittest.TestCase):
         digest=hashlib.sha256(raw).hexdigest()
         for key in ("mes_pre_notas","nf"):
             current={"source_key":key,"version":7,"content_sha256":"old","normalized_available":True}
-            with patch.object(store,"build_normalized_source",return_value=(b"",5)) as validate, patch.object(store,"list_sources",return_value=[current]), patch.object(store,"save_report",return_value={"version":8}) as save, patch.object(store,"touch_source") as touch, patch.object(store,"backfill_normalized_source") as backfill:
+            with patch.object(store,"build_normalized_source",return_value=(b"validated-pack",5)) as validate, patch.object(store,"list_sources",return_value=[current]), patch.object(store,"_save_validated_report",return_value={"version":8}) as save, patch.object(store,"touch_source") as touch, patch.object(store,"backfill_normalized_source") as backfill:
                 self.assertIn("v8",store.save_public_nf_report(key,"a.xlsx",raw))
-                save.assert_called_once_with(key,"a.xlsx",raw,rows_count=5,origin="MONITOR PRE-NOTAS",max_attempts=3)
-                validate.assert_called_with(key,"a.xlsx",raw,strict_layout=True,validate_only=True)
+                save.assert_called_once_with(key,"a.xlsx",raw,b"validated-pack",5,rows_count=5,origin="MONITOR PRE-NOTAS",max_attempts=3)
+                validate.assert_called_once_with(key,"a.xlsx",raw,strict_layout=True)
                 current["content_sha256"]=digest
                 self.assertIn("idêntico",store.save_public_nf_report(key,"a.xlsx",raw))
                 touch.assert_called_once_with(key)
@@ -35,7 +35,7 @@ class FiscalReportTests(unittest.TestCase):
                 self.assertEqual(save.call_count,1)
 
     def test_invalid_report_does_not_publish_or_touch(self):
-        with patch.object(store,"build_normalized_source",side_effect=ValueError("layout")), patch.object(store,"list_sources") as sources, patch.object(store,"save_report") as save:
+        with patch.object(store,"build_normalized_source",side_effect=ValueError("layout")), patch.object(store,"list_sources") as sources, patch.object(store,"_save_validated_report") as save:
             with self.assertRaisesRegex(ValueError,"layout"): store.save_public_nf_report("nf","a.xlsx",b"raw")
             sources.assert_not_called()
             save.assert_not_called()

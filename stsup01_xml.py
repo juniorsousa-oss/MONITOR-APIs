@@ -17,6 +17,7 @@ from defusedxml.ElementTree import iterparse
 from defusedxml.common import DefusedXmlException
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ERROR_CODES
 
 SS = "{urn:schemas-microsoft-com:office:spreadsheet}"
 MAX_BYTES = 200 * 1024 * 1024
@@ -24,6 +25,8 @@ MAX_ROWS = 250_000
 MAX_COLS = 128
 MAX_CELLS = 8_000_000
 FIXED_TIME = datetime(2000, 1, 1)
+NUMBER_LIMIT = Decimal("1e100")
+EXCEL_ERRORS = frozenset(ERROR_CODES)
 
 
 def _index(value, default, limit):
@@ -46,19 +49,25 @@ def _value(cell, sheet):
     if data is None:
         return None
     kind = data.get(SS + "Type", "String")
-    value = "".join(data.itertext())
+    value = (data.text or "") if not len(data) else "".join(data.itertext())
     if kind == "String":
         if len(value) > 32767:
             raise ValueError("Célula XML acima do limite do Excel.")
-        result = WriteOnlyCell(sheet, value=value)
-        result.data_type = "s"  # preserva zeros e texto que começa com '='
-        return result
+        # A própria planilha write-only transforma str em célula de texto e
+        # reutiliza um objeto Cell. Criar um WriteOnlyCell por texto é caro
+        # em relatórios grandes; force o tipo apenas onde a inferência do
+        # openpyxl transformaria texto em fórmula/erro. Zeros continuam str.
+        if value.startswith("=") or value in EXCEL_ERRORS:
+            result = WriteOnlyCell(sheet, value=value)
+            result.data_type = "s"
+            return result
+        return value
     if kind == "Number":
         if not value or len(value) > 100:
             raise ValueError("Número inválido no STSUP01 XML.")
         try:
             number = Decimal(value)
-            if not number.is_finite() or abs(number) >= Decimal("1e100"):
+            if not number.is_finite() or abs(number) >= NUMBER_LIMIT:
                 raise ValueError
         except (InvalidOperation, ValueError) as exc:
             raise ValueError("Número inválido no STSUP01 XML.") from exc
