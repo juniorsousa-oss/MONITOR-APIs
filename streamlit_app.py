@@ -973,7 +973,7 @@ def _render_pre_notes_report(source, source_key):
         with upload_col.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
             uploaded = st.file_uploader(
                 f"ARQUIVO — {label}",
-                type=["xlsx"] if source_key == "mes_pre_notas" else ["xlsx", "xls", "xlsm", "xltx", "csv"],
+                type=["xlsx"] if source_key == "mes_pre_notas" else ["xlsx", "xls", "xlsm", "xltx", "csv", "xml"],
                 key=f"pre_notes_file_{source_key}",
                 label_visibility="collapsed",
             )

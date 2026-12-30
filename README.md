@@ -301,3 +301,5 @@ e seus testes antes de publicar.
 
 ### Pré-notas (Controle de NFs)
 Banco de Dados → Pré-notas é o ponto de entrada livre para MES Pré-notas, NF/STSUP01 e XMLs NF-e/CT-e (inclusive ZIP). Cada carga é independente e usa o mesmo pipeline Central. Arquivos idênticos não criam versões; XMLs existentes não são substituídos. A biblioteca de XMLs continua privada para leitura, e as demais planilhas exigem autorização individual em Envio Manual. A aba APIs concentra as três solicitações públicas (Geral, PMP, MES Pré-notas) e o reprocessamento direto disponível do Geral.
+
+O formulário **Protheus · NF / STSUP01** também aceita a planilha XML SpreadsheetML exportada em computadores sem Excel. O Monitor converte para XLSX determinístico, valida o mesmo layout fiscal e utiliza o pipeline existente. Não confundir com XML NF-e/CT-e, que pertence ao terceiro formulário.
