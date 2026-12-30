@@ -27,6 +27,7 @@ from mes_pre_notas import validate_sheets as validate_mes_pre_notas_sheets
 from mes_refresh_flow import DAILY_ROUTINE_LABEL
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS, validate_planning_matrix
 from source_contracts import validate_spreadsheet
+from stsup01_xml import convert_stsup01_xml
 
 TZ = ZoneInfo("America/Sao_Paulo")
 ROOT = Path(__file__).parent
@@ -2291,6 +2292,11 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
         raise ValueError("Fonte não permitida na aba Pré-notas.")
     if not raw:
         raise ValueError("Arquivo vazio. A base anterior foi preservada.")
+    converted_xml = Path(file_name).suffix.lower() == ".xml"
+    if converted_xml:
+        if source_key != "nf":
+            raise ValueError("Planilha XML permitida apenas no relatório NF/STSUP01.")
+        file_name, raw = convert_stsup01_xml(file_name, raw)
     _, count = build_normalized_source(source_key, file_name, raw, strict_layout=True, validate_only=True)
     if count <= 0:
         raise ValueError("Arquivo sem registros. A base anterior foi preservada.")
@@ -2308,7 +2314,7 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
             return f"Formato técnico atualizado para v{current.get('version') or 0}."
         result = save_report(source_key, file_name, raw, rows_count=count,
                              origin="MONITOR PRE-NOTAS", max_attempts=3)
-        return f"Arquivo publicado e normalizado · v{result.get('version') or 0} · {count} registros."
+        return f"{'XML convertido e publicado' if converted_xml else 'Arquivo publicado e normalizado'} · v{result.get('version') or 0} · {count} registros."
 
 
 def touch_source(source_key: str) -> dict:
