@@ -41,6 +41,15 @@ def prior(nf, cnpj="00123456000199", series=None):
 
 
 class RawMesTests(TestCase):
+    def setUp(self):
+        # No live API, storage, or socket connections are permitted in these
+        # tests even when the production pipeline is refactored again.
+        for target in ("socket.socket.connect", "socket.socket.connect_ex",
+                       "socket.create_connection", "requests.sessions.Session.request"):
+            guard = patch(target, side_effect=AssertionError("Rede real proibida em teste MES"))
+            guard.start()
+            self.addCleanup(guard.stop)
+
     def test_full_mixed_export_pre_notas_legacy_pipeline_and_exact_rpc(self):
         raw=excel(row("0000007",PRE), row("0000022",LAUNCHED),
                   row(23, LAUNCHED, None), row("33","Aguardando pré-nota"),
