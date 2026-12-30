@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python
-        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py sparks_refresh.py monitor_manual_auth.py pre_notes_xml.py stsup01_xml.py fiscal_bundle.py view_cache.py
+        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py sparks_refresh.py monitor_manual_auth.py pre_notes_xml.py stsup01_xml.py fiscal_bundle.py view_cache.py mes_nf_report.py
       - name: Testar sincronização manual e retomada agendada sem credenciais
         run: python tests/run_offline_suite.py -p 'test_mes_refresh_flow.py'
       - name: Testar fila protegida de solicitações ao Sparks

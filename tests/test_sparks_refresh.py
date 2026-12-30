@@ -45,7 +45,10 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertIn("list(source_map)", feeding)
         self.assertIn("Última conferência:", funcs["_render_pre_notes_report"])
         self.assertNotIn("Exporte Conferência", funcs["_render_pre_notes_report"])
-        self.assertIn("save_public_nf_report", funcs["_render_pre_notes_report"])
+        self.assertIn("publish_manual_mes_upload", funcs["_render_pre_notes_report"])
+        helper = (ROOT / "mes_nf_report.py").read_text(encoding="utf-8")
+        self.assertIn("PUBLICADO_PRE_NOTAS_LEGADO", helper)
+        self.assertIn("save_public_nf_report", helper)
         self.assertIn("'mes_pre_notas'", feeding)
         self.assertIn("'xlsx'", feeding)
         public_ui = funcs["_render_api_sources"]

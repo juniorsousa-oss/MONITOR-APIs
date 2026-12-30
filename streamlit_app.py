@@ -35,6 +35,7 @@ import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
 from pre_notes_xml import render_fiscal_bundle
+from mes_nf_report import publish_manual_mes_upload
 from monitor_manual_auth import render_manual_authorization
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
@@ -979,7 +980,7 @@ def _render_pre_notes_report(source, source_key):
     """Card exclusivo do relatório MES; Protheus e XMLs possuem carga própria."""
     if source_key != "mes_pre_notas" or source.get("source_key") != source_key:
         raise ValueError("Fonte não permitida na aba Pré-notas.")
-    label = "MES · Pré-notas"
+    label = "MES · Relatório bruto"
     with st.container(border=True):
         info, upload_col = st.columns([1, 2], vertical_alignment="center")
         info.markdown(f"#### {label}")
@@ -987,15 +988,41 @@ def _render_pre_notes_report(source, source_key):
         if source.get("version") and not source.get("normalized_available"):
             info.warning("Normalização pendente.")
         if receipt := st.session_state.get(f"pre_notes_receipt_{source_key}"):
-            st.success(receipt)
+            if isinstance(receipt, dict):
+                counts = receipt.get("counts", {})
+                status = receipt.get("status")
+                if receipt.get("published"):
+                    st.success(f"{counts.get('Pré-nota lançada', 0)} pré-notas atualizadas. "
+                               f"{receipt.get('pre_notes_receipt', '')}")
+                    if status == "PUBLICADO_COM_EVIDENCIA_ADICIONAL":
+                        st.caption(f"{counts.get('Nota lançada', 0)} notas lançadas conferidas como evidência adicional. "
+                                   "A conferência integral automática permanece ativa.")
+                    else:
+                        st.caption("Arquivo filtrado: apenas as pré-notas foram atualizadas.")
+                elif status == "EVIDENCIA_RECEBIDA_PRE_NOTAS_PENDENTES":
+                    st.warning("Notas lançadas recebidas; pré-notas pendentes. Reenvie o mesmo arquivo.")
+                else:
+                    reasons = {
+                        "CONTINUIDADE_HISTORICA_NAO_COMPROVADA": "O arquivo não contém todo o histórico já conferido.",
+                        "CARGA_INTEGRAL_OFICIAL_AUSENTE_OU_DEFASADA": "A conferência integral automática precisa ser atualizada.",
+                        "STATUS_PRE_NOTA_OU_NOTA_LANCADA_AUSENTE": "Exporte o relatório de conferência sem filtros.",
+                        "EXTRACAO_MANUAL_SUPERADA": "Este arquivo já foi conferido ou está desatualizado. Exporte novamente.",
+                        "SERVICO_MES_MANUAL_INDISPONIVEL": "Conferência temporariamente indisponível.",
+                        "LIMITE_DE_CARGAS_MANUAIS": "Limite temporário de envios atingido. Tente novamente mais tarde.",
+                    }
+                    message = " ".join(reasons.get(r, "Relatório não validado.") for r in receipt.get("reasons", ()))
+                    st.warning(f"{message} Bases anteriores preservadas.")
+            else:
+                st.success(receipt)
         with upload_col.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
             uploaded = st.file_uploader(
-                f"ARQUIVO — {label}",
+                "ARQUIVO — MES · Pré-notas",
                 type=["xlsx"],
                 key=f"pre_notes_file_{source_key}",
                 label_visibility="collapsed",
             )
-            submit = st.form_submit_button(f"ATUALIZAR {label}", type="primary", use_container_width=True)
+            st.caption("Exporte o relatório MES sem filtro de data ou status.")
+            submit = st.form_submit_button("ATUALIZAR MES · Pré-notas", type="primary", use_container_width=True)
         if submit:
             if uploaded is None:
                 st.warning("Selecione um arquivo.")
@@ -1003,7 +1030,7 @@ def _render_pre_notes_report(source, source_key):
             st.session_state.pop(f"pre_notes_receipt_{source_key}", None)
             with st.spinner(f"Validando e publicando {label}..."):
                 try:
-                    result = store.save_public_nf_report(source_key, uploaded.name, uploaded.getvalue())
+                    result = publish_manual_mes_upload(uploaded.name, uploaded.getvalue())
                     st.session_state[f"pre_notes_receipt_{source_key}"] = result
                 except Exception as exc:
                     st.error(str(exc))
