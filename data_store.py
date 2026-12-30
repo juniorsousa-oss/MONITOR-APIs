@@ -8,6 +8,7 @@ import os
 import posixpath
 import re
 import time
+from threading import Lock
 import unicodedata
 import uuid
 import zipfile
@@ -2280,6 +2281,34 @@ def save_report(
         "Arquivo bruto salvo e versão atualizada, mas a normalização "
         f"técnica ficou pendente: {normalized_error}"
     ) from normalized_error
+
+
+_PUBLIC_NF_LOCKS = {key: Lock() for key in ("mes_pre_notas", "nf")}
+
+def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
+    """Aba pública, exclusivamente aquelas duas fontes; conserva o pipeline Central."""
+    if source_key not in {"mes_pre_notas", "nf"}:
+        raise ValueError("Fonte não permitida na aba Pré-notas.")
+    if not raw:
+        raise ValueError("Arquivo vazio. A base anterior foi preservada.")
+    _, count = build_normalized_source(source_key, file_name, raw, strict_layout=True, validate_only=True)
+    if count <= 0:
+        raise ValueError("Arquivo sem registros. A base anterior foi preservada.")
+    # Serializa os envios simultâneos pela mesma fonte na instância do Monitor.
+    with _PUBLIC_NF_LOCKS[source_key]:
+        current = next((x for x in list_sources() if x.get("source_key") == source_key), None)
+        if current is None:
+            raise ValueError("Fonte indisponível. A base anterior foi preservada.")
+        digest = hashlib.sha256(raw).hexdigest()
+        if str(current.get("content_sha256") or "") == digest:
+            if current.get("normalized_available"):
+                touch_source(source_key)
+                return f"Arquivo idêntico (v{current.get('version') or 0}); conferência registrada."
+            backfill_normalized_source(source_key)
+            return f"Formato técnico atualizado para v{current.get('version') or 0}."
+        result = save_report(source_key, file_name, raw, rows_count=count,
+                             origin="MONITOR PRE-NOTAS", max_attempts=3)
+        return f"Arquivo publicado e normalizado · v{result.get('version') or 0} · {count} registros."
 
 
 def touch_source(source_key: str) -> dict:

@@ -34,6 +34,7 @@ from streamlit_autorefresh import st_autorefresh
 import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
+from pre_notes_xml import render_xml_upload
 from monitor_manual_auth import render_manual_authorization
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
@@ -937,7 +938,7 @@ def _render_general_source_card(source, *, allow_reprocess):
 
 def _render_api_view(sources):
     section_band("APIs", "Solicitar atualização de fontes", "")
-    _render_api_sources(sources, source_keys={"relatorio_geral", "pmp"})
+    _render_api_sources(sources, source_keys={"relatorio_geral", "pmp", "mes_pre_notas"})
     general = next((source for source in sources
                     if source.get("source_key") == "relatorio_geral"), None)
     if general:
@@ -946,16 +947,54 @@ def _render_api_view(sources):
 
 
 def _render_pre_notes_view(sources):
-    section_band("PRÉ-NOTAS", "Pré-notas lançadas no MES", "")
-    _render_api_sources(sources, source_keys={"mes_pre_notas"})
-    source = next((item for item in sources
-                   if item.get("source_key") == "mes_pre_notas"), None)
-    if source:
-        st.markdown(source_card(_source_labels(source)), unsafe_allow_html=True)
-        if source.get("normalized_available"):
-            st.caption("JSON disponível para o Controle de NFs.")
-        elif source.get("version"):
-            st.warning("Arquivo recebido; JSON ainda indisponível para o Controle de NFs.")
+    section_band("PRÉ-NOTAS", "Alimentação do Controle de NFs", "")
+    st.caption("Envios livres e independentes. As demais fontes permanecem protegidas no Envio Manual.")
+    for source_key in ("mes_pre_notas", "nf"):
+        source = next((item for item in sources if item.get("source_key") == source_key), None)
+        if source is None:
+            st.warning(f"Fonte {source_key} indisponível; nenhum arquivo será publicado.")
+            continue
+        _render_pre_notes_report(source, source_key)
+    with st.container(border=True):
+        render_xml_upload()
+
+
+def _render_pre_notes_report(source, source_key):
+    """Public page can publish only the two approved report keys."""
+    if source_key not in ("mes_pre_notas", "nf") or source.get("source_key") != source_key:
+        raise ValueError("Fonte não permitida na aba Pré-notas.")
+    label = "MES · Pré-notas" if source_key == "mes_pre_notas" else "Protheus · NF / STSUP01"
+    with st.container(border=True):
+        st.markdown(f"#### {label}")
+        st.caption(f"Última conferência: {store.format_dt(source.get('last_received_at') or source.get('last_update_at'))} · v{source.get('version') or 0}")
+        if source.get("version") and not source.get("normalized_available"):
+            st.warning("Arquivo recebido; formato técnico pendente.")
+        if source_key == "mes_pre_notas":
+            st.caption("Exporte Conferência de nota fiscal, sem filtro de data, somente status Pré-nota lançada.")
+        else:
+            st.caption("Use o relatório fiscal STSUP01 completo no padrão do Protheus.")
+        if receipt := st.session_state.get(f"pre_notes_receipt_{source_key}"):
+            st.success(receipt)
+        with st.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
+            uploaded = st.file_uploader(
+                f"ARQUIVO — {label}",
+                type=["xlsx"] if source_key == "mes_pre_notas" else ["xlsx", "xls", "xlsm", "xltx", "csv"],
+                key=f"pre_notes_file_{source_key}",
+            )
+            submit = st.form_submit_button(f"ATUALIZAR {label}", type="primary", use_container_width=True)
+        if submit:
+            if uploaded is None:
+                st.warning("Selecione um arquivo.")
+                return
+            st.session_state.pop(f"pre_notes_receipt_{source_key}", None)
+            with st.spinner(f"Validando e publicando {label}..."):
+                try:
+                    result = store.save_public_nf_report(source_key, uploaded.name, uploaded.getvalue())
+                    st.session_state[f"pre_notes_receipt_{source_key}"] = result
+                except Exception as exc:
+                    st.error(str(exc))
+                    return
+            st.rerun()
 
 
 def _render_manual_feeding(sources, actor):
@@ -963,7 +1002,7 @@ def _render_manual_feeding(sources, actor):
     section_band("ENVIO MANUAL", "Atualizar fontes", "")
     source_map = {
         f"{item['name']} · {item['source_system']}": item
-        for item in sources if item.get("source_key") != "movimentacao"
+        for item in sources if item.get("source_key") not in {"movimentacao", "mes_pre_notas", "nf"}
     }
     if receipt := st.session_state.pop("_central_feed_receipt", None):
         st.success(receipt)
@@ -973,7 +1012,7 @@ def _render_manual_feeding(sources, actor):
         placeholder="Selecione as fontes para enviar",
         key="central_feed_manual_sources",
     )
-    selected_sources = [source_map[label] for label in selected_labels]
+    selected_sources = [source_map[label] for label in selected_labels if label in source_map]
     uploads = {}
     invalid_sources = set()
     checks = st.session_state.setdefault("_central_layout_checks_v2", {})
@@ -987,15 +1026,9 @@ def _render_manual_feeding(sources, actor):
             f"**{source['name']}** · {source['source_system']} · "
             f"última conferência {store.format_dt(source.get('last_received_at') or source.get('last_update_at'))}"
         )
-        if source_key == "mes_pre_notas":
-            st.caption(
-                "Contingência MES: exporte Conferência de nota fiscal sem filtro de data, "
-                "somente com status Pré-nota lançada."
-            )
         uploaded = st.file_uploader(
             f"ARQUIVO — {source['name']}",
-            type=(["xlsx"] if source_key == "mes_pre_notas" else
-                  ["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
+            type=(["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
                   list(PLANNING_EXTENSIONS) if source_key in PLANNING_SHEETS else
                   ["xlsx", "xls", "xlsm", "xltx", "csv"]),
             accept_multiple_files=False,
@@ -1308,7 +1341,7 @@ def _render_data_consultations(sources):
     section_band("CONSULTAS", "Consultar fontes e bases derivadas", "")
     view = st.segmented_control("Consultar dados", ["Fontes", "Bases derivadas"],
                                 default="Fontes", required=True, key="monitor_db_consultation_v3")
-    items = ([item for item in sources if item.get("source_key") != "movimentacao"]
+    items = ([item for item in sources if item.get("source_key") not in {"movimentacao", "mes_pre_notas", "nf"}]
              if view == "Fontes" else _derived_with_materials())
     search, filters = st.columns([2, 1])
     term = search.text_input("Buscar fonte ou base", key=f"monitor_data_search_{view}").strip().casefold()

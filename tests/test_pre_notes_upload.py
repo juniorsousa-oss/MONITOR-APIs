@@ -1,0 +1,84 @@
+import unittest
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
+import hashlib
+import io
+import zipfile
+import data_store as store
+import pre_notes_xml as lib
+from test_database_views import load_functions
+
+class FiscalReportTests(unittest.TestCase):
+    def test_public_allowlist_before_any_write(self):
+        with patch.object(store,"build_normalized_source") as validation, patch.object(store,"save_report") as save:
+            for key in ("relatorio_geral","pc","pmp","pre_nota","cadastros"):
+                with self.assertRaises(ValueError):
+                    store.save_public_nf_report(key,"file.xlsx",b"raw")
+            validation.assert_not_called()
+            save.assert_not_called()
+
+    def test_persist_new_exact_duplicate_and_recover_normalization(self):
+        raw=b"valid"
+        digest=hashlib.sha256(raw).hexdigest()
+        for key in ("mes_pre_notas","nf"):
+            current={"source_key":key,"version":7,"content_sha256":"old","normalized_available":True}
+            with patch.object(store,"build_normalized_source",return_value=(b"",5)) as validate, patch.object(store,"list_sources",return_value=[current]), patch.object(store,"save_report",return_value={"version":8}) as save, patch.object(store,"touch_source") as touch, patch.object(store,"backfill_normalized_source") as backfill:
+                self.assertIn("v8",store.save_public_nf_report(key,"a.xlsx",raw))
+                save.assert_called_once_with(key,"a.xlsx",raw,rows_count=5,origin="MONITOR PRE-NOTAS",max_attempts=3)
+                validate.assert_called_with(key,"a.xlsx",raw,strict_layout=True,validate_only=True)
+                current["content_sha256"]=digest
+                self.assertIn("idêntico",store.save_public_nf_report(key,"a.xlsx",raw))
+                touch.assert_called_once_with(key)
+                current["normalized_available"]=False
+                self.assertIn("Formato técnico",store.save_public_nf_report(key,"a.xlsx",raw))
+                backfill.assert_called_once_with(key)
+                self.assertEqual(save.call_count,1)
+
+    def test_invalid_report_does_not_publish_or_touch(self):
+        with patch.object(store,"build_normalized_source",side_effect=ValueError("layout")), patch.object(store,"list_sources") as sources, patch.object(store,"save_report") as save:
+            with self.assertRaisesRegex(ValueError,"layout"): store.save_public_nf_report("nf","a.xlsx",b"raw")
+            sources.assert_not_called()
+            save.assert_not_called()
+
+    def test_manual_never_lists_the_two_fiscal_keys(self):
+        st=Mock()
+        st.session_state={}
+        st.multiselect.return_value=[]
+        data=[dict(source_key=key,name=key,source_system="ERP") for key in ("nf","mes_pre_notas","pc")]
+        scope=load_functions(["_render_manual_feeding"],st=st,section_band=Mock(),store=Mock())
+        scope["_render_manual_feeding"](data,Mock())
+        self.assertEqual(st.multiselect.call_args.args[1],["pc · ERP"])
+
+class XmlUploadTests(unittest.TestCase):
+    def test_incremental_and_conflict(self):
+        k=lambda n: "0"*20+"55"+str(n).zfill(22)
+        xml=lambda key,marker: f'<NFe><infNFe Id="NFe{key}">{marker}</infNFe></NFe>'.encode()
+        old,new,conf=k(1),k(2),k(3)
+        def preflight(action,payload,timeout):
+            self.assertEqual(action,"monitor_check_existing")
+            self.assertEqual(len(payload["items"]),2)
+            return {"results":[{"chave":old,"status":"DUPLICADO"},{"chave":new,"status":"NOVO"}]}
+        with patch.object(lib,"_call",side_effect=preflight):
+            send,report=lib._preflight_files([("old.xml",xml(old,"a")),("new.xml",xml(new,"a")),("c1.xml",xml(conf,"a")),("c2.xml",xml(conf,"b"))])
+        self.assertEqual([x["filename"] for x in send],["new.xml"])
+        self.assertEqual([x["RESULTADO"] for x in report],["DUPLICADO","CONFLITO","CONFLITO"])
+        with patch.object(lib.requests,"post",return_value=SimpleNamespace(ok=True,json=lambda:{"ok":True,"data":{"resultado":"INCLUIDO","chave":new}})) as post:
+            self.assertEqual(lib._upload_new_xml(send[0],"https://example.invalid",{})["RESULTADO"],"INCLUIDO")
+        payload=post.call_args.kwargs["json"]
+        self.assertEqual(payload["action"],"monitor_ingest")
+        self.assertEqual(set(payload["payload"]),{"filename","raw_base64"})
+
+    def test_zip_bounds_and_duplicate_by_hash(self):
+        content=b"<xml/>"
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            z.writestr("a.xml",content); z.writestr("b.xml",content); z.writestr("../escape.xml",content)
+        u=lambda n,b: SimpleNamespace(name=n,size=len(b),getvalue=lambda:b)
+        docs,errors=lib._read_xml_uploads([u("lote.zip",buf.getvalue())])
+        self.assertEqual(docs,[("a.xml",content)])
+        self.assertEqual(len(errors),2)
+        with patch.object(lib,"MAX_FILES",1):
+            docs,errors=lib._read_xml_uploads([u("a.xml",content),u("b.xml",content)])
+        self.assertFalse(docs);self.assertTrue(errors)
+
+if __name__=="__main__": unittest.main()

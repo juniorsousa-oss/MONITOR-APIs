@@ -105,14 +105,14 @@ class DatabaseNavigationTests(unittest.TestCase):
         data = [
             dict(source_key="analitico", name="Analítico", source_system="ERP",
                  content_sha256=digest, normalized_available=True),
-            dict(source_key="nf", name="NF", source_system="ERP",
+            dict(source_key="pc", name="PC", source_system="ERP",
                  content_sha256=digest, normalized_available=False),
-            dict(source_key="mes_pre_notas", name="Pré-notas", source_system="MES",
+            dict(source_key="sc", name="SC", source_system="ERP",
                  content_sha256="anterior", normalized_available=True),
         ]
         st = MagicMock()
         st.session_state = {}
-        st.multiselect.return_value = ["Analítico · ERP", "NF · ERP", "Pré-notas · MES"]
+        st.multiselect.return_value = ["Analítico · ERP", "PC · ERP", "SC · ERP"]
         st.file_uploader.side_effect = [
             SimpleNamespace(name=f"{source['source_key']}.xlsx", getvalue=lambda: raw)
             for source in data
@@ -133,15 +133,15 @@ class DatabaseNavigationTests(unittest.TestCase):
         )
         scope["_render_manual_feeding"](data, actor)
         self.assertEqual([call.args[:2] for call in actor.mutate.call_args_list],
-                         [("touch", "analitico"), ("backfill", "nf"), ("save", "mes_pre_notas")])
+                         [("touch", "analitico"), ("backfill", "pc"), ("save", "sc")])
         store.touch_source.assert_called_once_with("analitico")
-        store.backfill_normalized_source.assert_called_once_with("nf")
+        store.backfill_normalized_source.assert_called_once_with("pc")
         store.save_report.assert_called_once_with(
-            "mes_pre_notas", "mes_pre_notas.xlsx", raw,
-            rows_count=3, origin="MES", max_attempts=3,
+            "sc", "sc.xlsx", raw,
+            rows_count=3, origin="ERP", max_attempts=3,
         )
         self.assertEqual(store.build_normalized_source.call_count, 3)
-        self.assertIn("Atualizado: NF · Pré-notas", st.session_state["_central_feed_receipt"])
+        self.assertIn("Atualizado: PC · SC", st.session_state["_central_feed_receipt"])
         self.assertIn("sem alteração: Analítico", st.session_state["_central_feed_receipt"])
         st.rerun.assert_called_once()
 
@@ -155,15 +155,18 @@ class DatabaseNavigationTests(unittest.TestCase):
             st=st, section_band=Mock(), _render_api_sources=queue,
             _render_general_source_card=render,
             source_card=Mock(), _source_labels=Mock(side_effect=lambda x: x),
+            _render_pre_notes_report=Mock(), render_xml_upload=Mock(),
         )
         scope["_render_api_view"](data)
-        queue.assert_called_once_with(data, source_keys={"relatorio_geral", "pmp"})
+        queue.assert_called_once_with(data, source_keys={"relatorio_geral", "pmp", "mes_pre_notas"})
         render.assert_called_once_with(data[1], allow_reprocess=True)
         queue.reset_mock()
         render.reset_mock()
         scope["_render_pre_notes_view"](data)
-        queue.assert_called_once_with(data, source_keys={"mes_pre_notas"})
+        queue.assert_not_called()
         render.assert_not_called()
+        scope["_render_pre_notes_report"].assert_called_once_with(data[0], "mes_pre_notas")
+        scope["render_xml_upload"].assert_called_once()
 
     def test_queue_only_runs_for_clicked_source_and_receipts_stay_in_their_view(self):
         st = MagicMock()
