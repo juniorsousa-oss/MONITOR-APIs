@@ -967,8 +967,6 @@ def _render_manual_feeding(sources, actor):
     }
     if receipt := st.session_state.pop("_central_feed_receipt", None):
         st.success(receipt)
-    for warning in st.session_state.pop("_central_feed_audit_warnings", []):
-        st.warning(warning)
 
     selected_labels = st.multiselect(
         "FONTES A ATUALIZAR", list(source_map),
@@ -1151,8 +1149,6 @@ def _render_manual_feeding(sources, actor):
                 if skipped_names:
                     parts.append("Conferido, sem alteração: " + " · ".join(skipped_names))
                 st.session_state["_central_feed_receipt"] = " | ".join(parts)
-                if actor.audit_warnings:
-                    st.session_state["_central_feed_audit_warnings"] = list(actor.audit_warnings)
                 st.rerun()
 
 
