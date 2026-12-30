@@ -43,7 +43,7 @@ class DatabaseNavigationTests(unittest.TestCase):
         for view, expected in routes.items():
             with self.subTest(view=view):
                 renderers = {name: Mock() for name in routes.values()}
-                st = SimpleNamespace(segmented_control=Mock(return_value=view), session_state={})
+                st = SimpleNamespace(segmented_control=Mock(return_value=view), session_state={}, html=Mock(), container=Mock(return_value=nullcontext()))
                 actor = Mock()
                 gate = Mock(return_value=actor)
                 scope = load_functions(
