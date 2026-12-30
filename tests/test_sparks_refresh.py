@@ -43,7 +43,8 @@ class SparksRefreshTests(unittest.TestCase):
         funcs = {node.name: ast.unparse(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
         feeding = funcs["_render_manual_feeding"]
         self.assertIn("list(source_map)", feeding)
-        self.assertIn("somente status Pré-nota lançada", funcs["_render_pre_notes_report"])
+        self.assertIn("Última conferência:", funcs["_render_pre_notes_report"])
+        self.assertNotIn("Exporte Conferência", funcs["_render_pre_notes_report"])
         self.assertIn("save_public_nf_report", funcs["_render_pre_notes_report"])
         self.assertIn("'mes_pre_notas'", feeding)
         self.assertIn("'xlsx'", feeding)
