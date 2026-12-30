@@ -34,7 +34,7 @@ from streamlit_autorefresh import st_autorefresh
 import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
-from pre_notes_xml import render_xml_upload
+from pre_notes_xml import render_fiscal_bundle
 from monitor_manual_auth import render_manual_authorization
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
@@ -947,21 +947,19 @@ def _render_api_view(sources):
 
 
 def _render_pre_notes_view(sources):
-    for source_key in ("mes_pre_notas", "nf"):
-        source = next((item for item in sources if item.get("source_key") == source_key), None)
-        if source is None:
-            st.warning(f"Fonte {source_key} indisponível; nenhum arquivo será publicado.")
-            continue
-        _render_pre_notes_report(source, source_key)
-    with st.container(border=True):
-        render_xml_upload()
+    source = next((item for item in sources if item.get("source_key") == "mes_pre_notas"), None)
+    if source is None:
+        st.warning("Fonte MES indisponível; nenhum relatório MES será publicado.")
+    else:
+        _render_pre_notes_report(source, "mes_pre_notas")
+    render_fiscal_bundle(sources)
 
 
 def _render_pre_notes_report(source, source_key):
-    """Public page can publish only the two approved report keys."""
-    if source_key not in ("mes_pre_notas", "nf") or source.get("source_key") != source_key:
+    """Card exclusivo do relatório MES; Protheus e XMLs possuem carga própria."""
+    if source_key != "mes_pre_notas" or source.get("source_key") != source_key:
         raise ValueError("Fonte não permitida na aba Pré-notas.")
-    label = "MES · Pré-notas" if source_key == "mes_pre_notas" else "Protheus · NF / STSUP01"
+    label = "MES · Pré-notas"
     with st.container(border=True):
         info, upload_col = st.columns([1, 2], vertical_alignment="center")
         info.markdown(f"#### {label}")
@@ -973,7 +971,7 @@ def _render_pre_notes_report(source, source_key):
         with upload_col.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
             uploaded = st.file_uploader(
                 f"ARQUIVO — {label}",
-                type=["xlsx"] if source_key == "mes_pre_notas" else ["xlsx", "xls", "xlsm", "xltx", "csv", "xml"],
+                type=["xlsx"],
                 key=f"pre_notes_file_{source_key}",
                 label_visibility="collapsed",
             )

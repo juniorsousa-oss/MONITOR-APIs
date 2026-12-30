@@ -6,7 +6,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import re
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import PurePosixPath
@@ -14,6 +13,7 @@ import pandas as pd
 import requests
 import streamlit as st
 import data_store as store
+from fiscal_bundle import classify_bundle, fiscal_key
 
 MAX_XML=4*1024*1024
 MAX_ZIP=120*1024*1024
@@ -95,19 +95,8 @@ def _read_xml_uploads(uploaded):
 
 
 def _fiscal_key(raw: bytes) -> str:
-    """Extrai somente a chave fiscal para pré-consulta; validação completa fica na API."""
-    for tag, prefix, model in ((b"infNFe", b"NFe", b"55"), (b"infCte", b"CTe", b"57")):
-        # O atributo Id pode estar em qualquer posição, com quebra de linha.
-        pattern = (
-            rb"<(?:[A-Za-z_][\w.-]*:)?" + tag +
-            rb"\b[^>]{0,1200}?\bId\s*=\s*['\"]" + prefix +
-            rb"([0-9]{44})['\"]"
-        )
-        match = re.search(pattern, raw)
-        if match and match.group(1)[20:22] == model:
-            return match.group(1).decode("ascii")
-    return ""
-
+    """Extrai chave fiscal de forma segura, incluindo XMLs em UTF-16."""
+    return fiscal_key(raw)
 
 def _preflight_files(files):
     """Consulta por chave e hash sem transmitir bytes de XML ao Supabase."""
@@ -185,7 +174,12 @@ def _upload_new_xml(item:dict,url:str,headers:dict):
 
 
 def _make_report(uploaded:list):
-    files,errors=_read_xml_uploads(uploaded)
+    files, errors = _read_xml_uploads(uploaded)
+    return _make_report_from_files(files, errors)
+
+
+def _make_report_from_files(files, errors=()):
+    """Reutiliza a conferência/ingestão oficial com arquivos já separados."""
     records=[]
     for error in errors:
         duplicate=error.startswith("DUPLICADO NA CARGA |")
@@ -242,37 +236,106 @@ def _last_xml_check():
     return _call("monitor_status", {}, timeout=10).get("last_checked_at")
 
 
-def render_xml_upload():
-    info, upload_col = st.columns([1, 2], vertical_alignment="center")
-    info.markdown("#### XMLs · NF-e e CT-e")
-    try:
-        checked = store.format_dt(_last_xml_check())
-    except Exception:
-        checked = "Indisponível"
-    info.caption(f"Última conferência: {checked}")
-    with upload_col.form("pre_notes_xml_form", clear_on_submit=True):
-        uploads=st.file_uploader("XMLs NF-e / CT-e ou ZIP",type=["xml","zip"],
-                                 accept_multiple_files=True,key="pre_notes_xml_files",label_visibility="collapsed")
-        submitted=st.form_submit_button("IMPORTAR XMLs",type="primary",use_container_width=True)
-    if submitted:
-        if not uploads:
-            st.warning("Selecione ao menos um XML ou ZIP.")
-        else:
-            st.session_state["pre_notes_xml_report"]=_make_report(uploads)
+def _publish_bundle(uploads, sources):
+    """Classifica tudo antes da publicação; falha de uma categoria não bloqueia as outras."""
+    selection = classify_bundle(uploads)
+    records = list(selection.records)
+    if selection.blocked:
+        return pd.DataFrame(records, columns=["ARQUIVO", "DESTINO", "RESULTADO", "INFORMAÇÃO"])
+
+    available = {source.get("source_key") for source in sources}
+    if selection.report:
+        name, raw = selection.report
+        with st.spinner("Validando e publicando STSUP01 do Protheus..."):
+            try:
+                if "nf" not in available:
+                    raise ValueError("Fonte NF indisponível; nenhum STSUP01 foi publicado.")
+                receipt = store.save_public_nf_report("nf", name, raw)
+                result = "DUPLICADO" if str(receipt).startswith("Arquivo idêntico") else "PUBLICADO"
+                records.append({"ARQUIVO": name, "DESTINO": "STSUP01", "RESULTADO": result,
+                                "INFORMAÇÃO": str(receipt)})
+            except Exception as exc:
+                records.append({"ARQUIVO": name, "DESTINO": "STSUP01", "RESULTADO": "ERRO",
+                                "INFORMAÇÃO": str(exc)[:500]})
+
+    if selection.fiscal:
+        try:
+            result = _make_report_from_files(selection.fiscal)
+            for row in result.to_dict("records"):
+                records.append({**row, "DESTINO": "Acervo XML"})
+        except Exception as exc:
+            records.append({"ARQUIVO": "—", "DESTINO": "Acervo XML", "RESULTADO": "ERRO",
+                            "INFORMAÇÃO": "O resultado da importação não foi confirmado: " + str(exc)[:250]})
+        finally:
             _last_xml_check.clear()
-            st.rerun()
-    report=st.session_state.get("pre_notes_xml_report")
-    if isinstance(report,pd.DataFrame) and not report.empty:
-        counts=report["RESULTADO"].value_counts().to_dict()
-        summary = " · ".join(f"{int(counts.get(key,0))} {label}" for key,label in [
-            ("INCLUIDO","incluídos"),("DUPLICADO","já existentes"),("CONFLITO","conflitos"),
-            ("INVÁLIDO","inválidos"),("ERRO","falhas")
-        ])
-        if any(counts.get(key,0) for key in ("CONFLITO","INVÁLIDO","ERRO")):
-            st.warning(summary)
+
+    return pd.DataFrame(records, columns=["ARQUIVO", "DESTINO", "RESULTADO", "INFORMAÇÃO"])
+
+
+def _render_bundle_receipt(report):
+    if not isinstance(report, pd.DataFrame) or report.empty:
+        return
+    groups = {
+        "STSUP01": report[report["DESTINO"] == "STSUP01"],
+        "XMLs fiscais": report[report["DESTINO"].isin(["Acervo XML", "NF-e", "CT-e"])],
+        "Não reconhecidos": report[report["DESTINO"] == "—"],
+    }
+    labels = [
+        ("PUBLICADO", "publicados"), ("INCLUIDO", "incluídos"), ("DUPLICADO", "duplicados"),
+        ("PARCIAL", "parciais"), ("CONFLITO", "conflitos"), ("INVÁLIDO", "inválidos"), ("ERRO", "falhas"),
+    ]
+    for label, rows in groups.items():
+        if rows.empty:
+            continue
+        counts = rows["RESULTADO"].value_counts().to_dict()
+        summary = " · ".join(f"{counts[key]} {description}" for key, description in labels if counts.get(key))
+        if counts.get("PARCIAL") or counts.get("CONFLITO") or counts.get("INVÁLIDO") or counts.get("ERRO"):
+            st.warning(f"{label}: {summary}")
         else:
-            st.success(summary)
-        with st.expander("Resultado do último envio", expanded=False):
-            st.dataframe(report,hide_index=True,use_container_width=True,height=min(500,95+35*len(report)))
-            st.download_button("EXPORTAR COMPROVANTE",report.to_csv(index=False,sep=";").encode("utf-8-sig"),
-                               "biblioteca_xml_importacao.csv","text/csv",key="pre_notes_xml_receipt")
+            st.success(f"{label}: {summary}")
+        if label == "STSUP01":
+            for row in rows.itertuples(index=False):
+                if row.RESULTADO != "DUPLICADO" or len(rows) <= 2:
+                    st.caption(f"{row.ARQUIVO}: {row.INFORMAÇÃO}")
+    with st.expander("Resultado do último envio", expanded=False):
+        st.dataframe(report, hide_index=True, use_container_width=True, height=min(500, 95 + 35 * len(report)))
+        st.download_button(
+            "EXPORTAR COMPROVANTE", report.to_csv(index=False, sep=";").encode("utf-8-sig"),
+            "alimentacao_stsup01_xmls.csv", "text/csv", key="pre_notes_bundle_receipt",
+        )
+
+
+def render_fiscal_bundle(sources):
+    """Único card/seleção para STSUP01 e XMLs; o MES fica em seu card separado."""
+    by_key = {source.get("source_key"): source for source in sources}
+    with st.container(border=True, key="pre_notes_bundle_card"):
+        info, upload_col = st.columns([1, 2], vertical_alignment="center")
+        info.markdown("#### Protheus · STSUP01 e XMLs fiscais")
+        source = by_key.get("nf")
+        checked = (store.format_dt(source.get("last_received_at") or source.get("last_update_at"))
+                   if source else "Indisponível")
+        info.caption(f"NF / STSUP01: {checked}")
+        if source and source.get("version") and not source.get("normalized_available"):
+            info.warning("STSUP01: normalização pendente.")
+        try:
+            checked = store.format_dt(_last_xml_check())
+        except Exception:
+            checked = "Indisponível"
+        info.caption(f"Acervo XML · NF-e e CT-e: {checked}")
+        with upload_col.form("pre_notes_bundle_form", clear_on_submit=True):
+            uploads = st.file_uploader(
+                "Selecione ou arraste de uma vez o STSUP01 e os XMLs fiscais",
+                type=["xlsx", "xls", "xlsm", "xltx", "csv", "xml", "zip"],
+                accept_multiple_files=True, key="pre_notes_bundle_files", label_visibility="collapsed",
+            )
+            st.caption("O conteúdo identifica automaticamente o STSUP01 e os XMLs fiscais. Selecione um relatório STSUP01 e quantos XMLs precisar, inclusive ZIPs.")
+            submitted = st.form_submit_button("ATUALIZAR CARGA", type="primary", use_container_width=True)
+        if submitted:
+            if not uploads:
+                st.warning("Selecione pelo menos um arquivo.")
+            else:
+                st.session_state["pre_notes_bundle_report"] = _publish_bundle(
+                    uploads, sources,
+                )
+                st.rerun()
+        _render_bundle_receipt(st.session_state.get("pre_notes_bundle_report"))
