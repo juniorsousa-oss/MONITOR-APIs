@@ -418,297 +418,300 @@ def render_monitor() -> None:
     view = st.segmented_control("Visualização do Monitor",
         ["Pendências", "Conexões", "Incidentes", "Manutenção"], default="Pendências",
         required=True, key="monitor_view", label_visibility="collapsed")
-    if view == "Pendências":
-        priority = {"OFFLINE": 0, "ATENÇÃO": 1}
-        queue = sorted((x for x in items if _api_status(x[1]) not in {"ONLINE", "DESATIVADA"}),
-                       key=lambda x: (priority.get(_api_status(x[1]), 2), str(x[1].get("name") or "")))
-        if queue:
-            _setta_dataframe(pd.DataFrame(_status_rows(queue, attention=True)), width="stretch", hide_index=True)
-            affected = {str(item.get("id")) for category, item in queue if category == "API"}
-            if affected:
-                _render_selected_api([api for api in apis if str(api.get("id")) in affected])
-        else:
-            st.success("Nenhuma conexão exige atenção." if active else "Sem conexões verificadas.")
-    elif view == "Conexões":
-        search, filters = st.columns([2, 1])
-        term = search.text_input("Buscar conexão").strip().casefold()
-        status_filter = filters.selectbox("Status", ["Todos", *sorted(set(statuses))])
-        filtered = [x for x in items if term in str(x[1].get("name") or "").casefold()
-                    and (status_filter == "Todos" or _api_status(x[1]) == status_filter)]
-        if filtered:
-            _setta_dataframe(pd.DataFrame(_status_rows(filtered)), width="stretch", hide_index=True)
-        else:
-            st.info("Nenhuma conexão encontrada.")
-        ids = {str(item.get("id")) for category, item in filtered if category == "API"}
-        if ids:
-            _render_selected_api([api for api in apis if str(api.get("id")) in ids])
-        if st.toggle("Detalhes das integrações", key="monitor_integration_details"):
-            st.markdown(
-                '<div class="integration-grid">'
-                + "".join(ui_components.integration_card(item) for item in integrations)
-                + "</div>",
-                unsafe_allow_html=True,
-            )
-    elif view == "Incidentes":
-        incidents = store.list_incidents(limit=12)
-        if incidents:
-            rows = [{"Início": store.format_dt(item.get("started_at")), "Conexão": item.get("api_name") or "—",
-                     "Tipo": item.get("kind"), "Status": item.get("status"),
-                     "Fim": store.format_dt(item.get("resolved_at"))} for item in incidents]
-            _setta_dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-        else:
-            st.info("Nenhum incidente registrado.")
-    else:
-        if st.button("Verificar todas agora", type="primary", disabled=not bool(apis)):
-            with st.spinner("Verificando conexões..."):
-                monitor.run_all_checks()
-            st.session_state["_monitor_check_notice"] = "Verificação manual concluída."
-            invalidate(st.session_state)
-            st.rerun()
-        render_api_registration()
-        _render_selected_api(apis, maintenance=True)
-        tool = st.segmented_control("Ferramenta técnica", ["Mapa de conexões", "Homologação MES"], key="monitor_tool")
-        if tool == "Mapa de conexões":
-            coverage = pd.DataFrame(store.connection_coverage())
-            if not coverage.empty:
-                coverage = coverage.rename(
-                    columns={
-                        "connection": "CONEXÃO",
-                        "source": "ORIGEM",
-                        "target": "DESTINO",
-                        "service": "SERVIÇO",
-                        "resource": "RECURSO",
-                        "code": "LOCAL DA CONEXÃO",
-                        "monitoring": "MONITORAMENTO",
-                    }
+    st.html('<div class="setta-tab-loading setta-tab-loading-monitor" role="status" aria-live="polite">Carregando aba…</div>')
+    panel_index = ['Pendências', 'Conexões', 'Incidentes', 'Manutenção'].index(view)
+    with st.container(key=f"setta_panel_monitor_{panel_index}"):
+        if view == "Pendências":
+            priority = {"OFFLINE": 0, "ATENÇÃO": 1}
+            queue = sorted((x for x in items if _api_status(x[1]) not in {"ONLINE", "DESATIVADA"}),
+                           key=lambda x: (priority.get(_api_status(x[1]), 2), str(x[1].get("name") or "")))
+            if queue:
+                _setta_dataframe(pd.DataFrame(_status_rows(queue, attention=True)), width="stretch", hide_index=True)
+                affected = {str(item.get("id")) for category, item in queue if category == "API"}
+                if affected:
+                    _render_selected_api([api for api in apis if str(api.get("id")) in affected])
+            else:
+                st.success("Nenhuma conexão exige atenção." if active else "Sem conexões verificadas.")
+        elif view == "Conexões":
+            search, filters = st.columns([2, 1])
+            term = search.text_input("Buscar conexão").strip().casefold()
+            status_filter = filters.selectbox("Status", ["Todos", *sorted(set(statuses))])
+            filtered = [x for x in items if term in str(x[1].get("name") or "").casefold()
+                        and (status_filter == "Todos" or _api_status(x[1]) == status_filter)]
+            if filtered:
+                _setta_dataframe(pd.DataFrame(_status_rows(filtered)), width="stretch", hide_index=True)
+            else:
+                st.info("Nenhuma conexão encontrada.")
+            ids = {str(item.get("id")) for category, item in filtered if category == "API"}
+            if ids:
+                _render_selected_api([api for api in apis if str(api.get("id")) in ids])
+            if st.toggle("Detalhes das integrações", key="monitor_integration_details"):
+                st.markdown(
+                    '<div class="integration-grid">'
+                    + "".join(ui_components.integration_card(item) for item in integrations)
+                    + "</div>",
+                    unsafe_allow_html=True,
                 )
-                _setta_dataframe(
-                    coverage,
-                    use_container_width=True,
-                    hide_index=True,
-                    column_config={
-                        "CONEXÃO": st.column_config.TextColumn(width="medium"),
-                        "ORIGEM": st.column_config.TextColumn(width="medium"),
-                        "DESTINO": st.column_config.TextColumn(width="medium"),
-                        "SERVIÇO": st.column_config.TextColumn(width="medium"),
-                        "RECURSO": st.column_config.TextColumn(width="large"),
-                        "LOCAL DA CONEXÃO": st.column_config.TextColumn(width="large"),
-                        "MONITORAMENTO": st.column_config.TextColumn(width="medium"),
-                    },
-                )
-        elif tool == "Homologação MES":
-            # Homologação controlada: resultado agregado, sem dados brutos, acesso
-            # apenas com um segundo segredo que NÃO é o token do serviço MES.
-            with st.expander("HOMOLOGAÇÃO — RELATÓRIO GERAL VIA API MES", expanded=False):
-                st.caption(
-                    "Busca o JSON completo uma única vez, compara com a última fonte "
-                    "normalizada Relatório Geral da Central e apresenta apenas indicadores "
-                    "agregados. NÃO substitui planilhas, não publica registros e não altera MRP."
-                )
-                chave_esperada = os.getenv("SETTA_MES_GENERAL_REPORT_VALIDATE_PIN", "")
-                if len(chave_esperada) < 12:
-                    st.info(
-                        "HOMOLOGAÇÃO BLOQUEADA: configure em Streamlit Secrets a variável "
-                        "SETTA_MES_GENERAL_REPORT_VALIDATE_PIN com um código privado de "
-                        "pelo menos 12 caracteres. Não utilize o token MES como código."
+        elif view == "Incidentes":
+            incidents = store.list_incidents(limit=12)
+            if incidents:
+                rows = [{"Início": store.format_dt(item.get("started_at")), "Conexão": item.get("api_name") or "—",
+                         "Tipo": item.get("kind"), "Status": item.get("status"),
+                         "Fim": store.format_dt(item.get("resolved_at"))} for item in incidents]
+                _setta_dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+            else:
+                st.info("Nenhum incidente registrado.")
+        else:
+            if st.button("Verificar todas agora", type="primary", disabled=not bool(apis)):
+                with st.spinner("Verificando conexões..."):
+                    monitor.run_all_checks()
+                st.session_state["_monitor_check_notice"] = "Verificação manual concluída."
+                invalidate(st.session_state)
+                st.rerun()
+            render_api_registration()
+            _render_selected_api(apis, maintenance=True)
+            tool = st.segmented_control("Ferramenta técnica", ["Mapa de conexões", "Homologação MES"], key="monitor_tool")
+            if tool == "Mapa de conexões":
+                coverage = pd.DataFrame(store.connection_coverage())
+                if not coverage.empty:
+                    coverage = coverage.rename(
+                        columns={
+                            "connection": "CONEXÃO",
+                            "source": "ORIGEM",
+                            "target": "DESTINO",
+                            "service": "SERVIÇO",
+                            "resource": "RECURSO",
+                            "code": "LOCAL DA CONEXÃO",
+                            "monitoring": "MONITORAMENTO",
+                        }
                     )
-                else:
-                    digitado = st.text_input(
-                        "CÓDIGO PRIVADO DE HOMOLOGAÇÃO", type="password",
-                        key="mes_homologacao_pin",
+                    _setta_dataframe(
+                        coverage,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "CONEXÃO": st.column_config.TextColumn(width="medium"),
+                            "ORIGEM": st.column_config.TextColumn(width="medium"),
+                            "DESTINO": st.column_config.TextColumn(width="medium"),
+                            "SERVIÇO": st.column_config.TextColumn(width="medium"),
+                            "RECURSO": st.column_config.TextColumn(width="large"),
+                            "LOCAL DA CONEXÃO": st.column_config.TextColumn(width="large"),
+                            "MONITORAMENTO": st.column_config.TextColumn(width="medium"),
+                        },
                     )
-                    autorizado = hmac.compare_digest(digitado, chave_esperada)
-                    arquivo_manual = None
-                    if autorizado:
-                        st.caption(
-                            "RECOMENDADO: utilize o Excel manual do mesmo dia da API. "
-                            "A fonte atualmente publicada na Central pode estar desatualizada."
+            elif tool == "Homologação MES":
+                # Homologação controlada: resultado agregado, sem dados brutos, acesso
+                # apenas com um segundo segredo que NÃO é o token do serviço MES.
+                with st.expander("HOMOLOGAÇÃO — RELATÓRIO GERAL VIA API MES", expanded=False):
+                    st.caption(
+                        "Busca o JSON completo uma única vez, compara com a última fonte "
+                        "normalizada Relatório Geral da Central e apresenta apenas indicadores "
+                        "agregados. NÃO substitui planilhas, não publica registros e não altera MRP."
+                    )
+                    chave_esperada = os.getenv("SETTA_MES_GENERAL_REPORT_VALIDATE_PIN", "")
+                    if len(chave_esperada) < 12:
+                        st.info(
+                            "HOMOLOGAÇÃO BLOQUEADA: configure em Streamlit Secrets a variável "
+                            "SETTA_MES_GENERAL_REPORT_VALIDATE_PIN com um código privado de "
+                            "pelo menos 12 caracteres. Não utilize o token MES como código."
                         )
-                        arquivo_manual = st.file_uploader(
-                            "EXCEL MANUAL — RELATÓRIO GERAL (opcional)",
-                            type=["xlsx"], accept_multiple_files=False,
-                            key="mes_excel_homologacao_manual",
+                    else:
+                        digitado = st.text_input(
+                            "CÓDIGO PRIVADO DE HOMOLOGAÇÃO", type="password",
+                            key="mes_homologacao_pin",
                         )
-                        if arquivo_manual is not None:
+                        autorizado = hmac.compare_digest(digitado, chave_esperada)
+                        arquivo_manual = None
+                        if autorizado:
                             st.caption(
-                                "O arquivo será lido apenas nesta sessão para comparação. "
-                                "Não será enviado à Central nem publicado no MRP."
+                                "RECOMENDADO: utilize o Excel manual do mesmo dia da API. "
+                                "A fonte atualmente publicada na Central pode estar desatualizada."
                             )
-                    if st.button(
-                        "COLETAR E COMPARAR COM O RELATÓRIO ATUAL",
-                        use_container_width=True, type="primary",
-                        disabled=not autorizado, key="mes_homologar_agora",
-                    ):
-                        from mes_general_report_validation import coletar_e_comparar
-                        with st.spinner("Lendo API MES e comparando a versão da Central de Dados..."):
-                            try:
-                                # O retorno contém apenas estatísticas; JSON MES não é
-                                # guardado no session_state, cache, banco ou navegador.
-                                resumo = coletar_e_comparar(
-                                    excel_manual_bytes=(
-                                        arquivo_manual.getvalue() if arquivo_manual is not None else None
-                                    )
+                            arquivo_manual = st.file_uploader(
+                                "EXCEL MANUAL — RELATÓRIO GERAL (opcional)",
+                                type=["xlsx"], accept_multiple_files=False,
+                                key="mes_excel_homologacao_manual",
+                            )
+                            if arquivo_manual is not None:
+                                st.caption(
+                                    "O arquivo será lido apenas nesta sessão para comparação. "
+                                    "Não será enviado à Central nem publicado no MRP."
                                 )
-                                st.session_state["_mes_homologacao_resumo"] = resumo
-                                politica = resumo.get("politica_continuidade") or {}
-                                if politica.get("status") == "PROCESSAR_COM_RESSALVAS":
-                                    st.warning(
-                                        "Coleta concluída COM RESSALVAS. Os registros válidos estão "
-                                        "aptos ao processamento; as exceções seguem em quarentena. "
-                                        "Esta tela não publica ou sincroniza o MRP."
+                        if st.button(
+                            "COLETAR E COMPARAR COM O RELATÓRIO ATUAL",
+                            use_container_width=True, type="primary",
+                            disabled=not autorizado, key="mes_homologar_agora",
+                        ):
+                            from mes_general_report_validation import coletar_e_comparar
+                            with st.spinner("Lendo API MES e comparando a versão da Central de Dados..."):
+                                try:
+                                    # O retorno contém apenas estatísticas; JSON MES não é
+                                    # guardado no session_state, cache, banco ou navegador.
+                                    resumo = coletar_e_comparar(
+                                        excel_manual_bytes=(
+                                            arquivo_manual.getvalue() if arquivo_manual is not None else None
+                                        )
                                     )
-                                elif politica.get("status") == "PROTEGER_BASE":
-                                    st.error(
-                                        "Falha estrutural ou volumétrica: manter a última base "
-                                        "válida e investigar antes de atualizar."
+                                    st.session_state["_mes_homologacao_resumo"] = resumo
+                                    politica = resumo.get("politica_continuidade") or {}
+                                    if politica.get("status") == "PROCESSAR_COM_RESSALVAS":
+                                        st.warning(
+                                            "Coleta concluída COM RESSALVAS. Os registros válidos estão "
+                                            "aptos ao processamento; as exceções seguem em quarentena. "
+                                            "Esta tela não publica ou sincroniza o MRP."
+                                        )
+                                    elif politica.get("status") == "PROTEGER_BASE":
+                                        st.error(
+                                            "Falha estrutural ou volumétrica: manter a última base "
+                                            "válida e investigar antes de atualizar."
+                                        )
+                                    else:
+                                        st.success("Comparação concluída — nenhuma fonte foi substituída.")
+                                except ValueError as exc:
+                                    st.session_state.pop("_mes_homologacao_resumo", None)
+                                    st.error(str(exc))
+                                except Exception:
+                                    st.session_state.pop("_mes_homologacao_resumo", None)
+                                    st.error("Não foi possível concluir a comparação. Verifique a disponibilidade da Central.")
+                        resultado = st.session_state.get("_mes_homologacao_resumo")
+                        if autorizado and resultado:
+                            auditoria = resultado.get("auditoria") or {}
+                            if auditoria:
+                                st.caption("AUDITORIA ESTRUTURAL DO JSON — SEM DADOS INDIVIDUAIS")
+                                a0, a1, a2, a3 = st.columns(4)
+                                a0.metric("Registros recebidos", auditoria["total_recebido"])
+                                a1.metric("Registros válidos", auditoria["registros_validos"])
+                                a2.metric("Pendências de dados", auditoria["registros_pendentes"])
+                                a3.metric("Linhas completamente vazias", auditoria["registros_vazios"])
+                                if auditoria["registros_pendentes"]:
+                                    st.warning(
+                                        "REGISTROS EM QUARENTENA: itens com inconsistências são "
+                                        "isolados para correção; não são incluídos na demanda MRP."
+                                    )
+                                    if auditoria["sem_codigo_com_movimento"]:
+                                        st.warning(
+                                            f'{auditoria["sem_codigo_com_movimento"]} registro(s) sem código '
+                                            "possuem quantidade positiva. Devem ser corrigidos na origem."
+                                        )
+                                    motivos = pd.DataFrame([
+                                        {"Tipo de inconsistência": tipo, "Registros": qtd}
+                                        for tipo, qtd in sorted(auditoria["motivos"].items())
+                                    ])
+                                    _setta_dataframe(motivos, use_container_width=True, hide_index=True)
+                                    st.caption("Exemplos de posições com inconsistência — sem conteúdo sensível:")
+                                    _setta_dataframe(pd.DataFrame(auditoria["exemplos"]),
+                                                     use_container_width=True, hide_index=True)
+                                    st.caption(auditoria["observacao"])
+                                elif auditoria["registros_vazios"]:
+                                    st.info("Linhas totalmente vazias foram identificadas e contabilizadas.")
+                            if resultado.get("auditoria_excel"):
+                                excel_aud = resultado["auditoria_excel"]
+                                st.caption(
+                                    f'REFERÊNCIA: {resultado.get("referencia", "Excel manual")}. '
+                                    f'Registros da referência: '
+                                    f'{excel_aud["total_recebido"]} recebidos, '
+                                    f'{excel_aud["registros_pendentes"]} em quarentena.'
+                                )
+                                if excel_aud["registros_pendentes"]:
+                                    st.warning(
+                                        "Também foram identificadas inconsistências na referência. "
+                                        "As linhas sem chave ficam fora da comparação parcial, "
+                                        "mas continuam impedindo a homologação integral."
+                                    )
+                                if resultado.get("excecoes_correspondentes"):
+                                    st.info(
+                                        "As exceções presentes na API e na referência correspondem "
+                                        "pelas informações disponíveis, sem considerar um código inexistente."
                                     )
                                 else:
-                                    st.success("Comparação concluída — nenhuma fonte foi substituída.")
-                            except ValueError as exc:
-                                st.session_state.pop("_mes_homologacao_resumo", None)
-                                st.error(str(exc))
-                            except Exception:
-                                st.session_state.pop("_mes_homologacao_resumo", None)
-                                st.error("Não foi possível concluir a comparação. Verifique a disponibilidade da Central.")
-                    resultado = st.session_state.get("_mes_homologacao_resumo")
-                    if autorizado and resultado:
-                        auditoria = resultado.get("auditoria") or {}
-                        if auditoria:
-                            st.caption("AUDITORIA ESTRUTURAL DO JSON — SEM DADOS INDIVIDUAIS")
-                            a0, a1, a2, a3 = st.columns(4)
-                            a0.metric("Registros recebidos", auditoria["total_recebido"])
-                            a1.metric("Registros válidos", auditoria["registros_validos"])
-                            a2.metric("Pendências de dados", auditoria["registros_pendentes"])
-                            a3.metric("Linhas completamente vazias", auditoria["registros_vazios"])
-                            if auditoria["registros_pendentes"]:
-                                st.warning(
-                                    "REGISTROS EM QUARENTENA: itens com inconsistências são "
-                                    "isolados para correção; não são incluídos na demanda MRP."
-                                )
-                                if auditoria["sem_codigo_com_movimento"]:
-                                    st.warning(
-                                        f'{auditoria["sem_codigo_com_movimento"]} registro(s) sem código '
-                                        "possuem quantidade positiva. Devem ser corrigidos na origem."
+                                    st.warning("As exceções entre API e referência não correspondem.")
+                            politica = resultado.get("politica_continuidade") or {}
+                            if politica:
+                                st.markdown("#### POLÍTICA DE CONTINUIDADE DA ATUALIZAÇÃO")
+                                status_operacional = politica["status"]
+                                if status_operacional == "PROCESSAR_COM_RESSALVAS":
+                                    st.success(
+                                        f'{politica["registros_validos"]:,} registros aptos ao processamento; '
+                                        f'{politica["registros_em_quarentena"]:,} em quarentena para correção.'
                                     )
-                                motivos = pd.DataFrame([
-                                    {"Tipo de inconsistência": tipo, "Registros": qtd}
-                                    for tipo, qtd in sorted(auditoria["motivos"].items())
-                                ])
-                                _setta_dataframe(motivos, use_container_width=True, hide_index=True)
-                                st.caption("Exemplos de posições com inconsistência — sem conteúdo sensível:")
-                                _setta_dataframe(pd.DataFrame(auditoria["exemplos"]),
-                                                 use_container_width=True, hide_index=True)
-                                st.caption(auditoria["observacao"])
-                            elif auditoria["registros_vazios"]:
-                                st.info("Linhas totalmente vazias foram identificadas e contabilizadas.")
-                        if resultado.get("auditoria_excel"):
-                            excel_aud = resultado["auditoria_excel"]
-                            st.caption(
-                                f'REFERÊNCIA: {resultado.get("referencia", "Excel manual")}. '
-                                f'Registros da referência: '
-                                f'{excel_aud["total_recebido"]} recebidos, '
-                                f'{excel_aud["registros_pendentes"]} em quarentena.'
-                            )
-                            if excel_aud["registros_pendentes"]:
-                                st.warning(
-                                    "Também foram identificadas inconsistências na referência. "
-                                    "As linhas sem chave ficam fora da comparação parcial, "
-                                    "mas continuam impedindo a homologação integral."
-                                )
-                            if resultado.get("excecoes_correspondentes"):
-                                st.info(
-                                    "As exceções presentes na API e na referência correspondem "
-                                    "pelas informações disponíveis, sem considerar um código inexistente."
-                                )
-                            else:
-                                st.warning("As exceções entre API e referência não correspondem.")
-                        politica = resultado.get("politica_continuidade") or {}
-                        if politica:
-                            st.markdown("#### POLÍTICA DE CONTINUIDADE DA ATUALIZAÇÃO")
-                            status_operacional = politica["status"]
-                            if status_operacional == "PROCESSAR_COM_RESSALVAS":
-                                st.success(
-                                    f'{politica["registros_validos"]:,} registros aptos ao processamento; '
-                                    f'{politica["registros_em_quarentena"]:,} em quarentena para correção.'
-                                )
-                            elif status_operacional == "PROCESSAR":
-                                st.success("Dados estruturalmente aptos ao processamento.")
-                            else:
-                                st.error(
-                                    "PROTEGER BASE ANTERIOR: anomalias volumosas ou estruturais "
-                                    "exigem investigação."
-                                )
-                                for motivo in politica["motivos_protecao"]:
-                                    st.caption(motivo)
-                            st.caption(
-                                "Avaliação técnica para futura sincronização. O Monitor "
-                                "continua em modo de homologação, sem publicar dados."
-                            )
-                        if resultado.get("homologacao_bloqueada"):
-                            st.caption(resultado["observacao"])
-                        if resultado.get("api") and resultado.get("excel"):
-                            base_mes = resultado["api"]
-                            base_excel = resultado["excel"]
-                            indicadores = (
-                                ("Linhas brutas", "linhas"), ("OPs distintas", "ops"),
-                                ("Códigos distintos", "produtos"),
-                                ("Pares OP + código", "op_produto"),
-                                ("Solicitações distintas", "solicitacoes_distintas"),
-                                ("Quantidade necessária", "necessidade"),
-                                ("Quantidade atendida", "atendimento"),
-                                ("Pendência", "pendencia"),
-                                ("Solicitações divergentes", "solicitacoes_divergentes"),
-                            )
-                            if resultado.get("comparacao_parcial"):
-                                st.warning(
-                                    "COMPARAÇÃO COM RESSALVAS: totais abaixo consideram somente "
-                                    "registros com chaves válidas. As exceções ficam em quarentena "
-                                    "e não precisam impedir o processamento dos demais materiais."
-                                )
-                            tabela = pd.DataFrame([
-                                {"Indicador": label, "API MES": base_mes[key],
-                                 "Relatório atual": base_excel[key],
-                                 "Diferença (API − atual)": round(float(base_mes[key]) - float(base_excel[key]), 4)}
-                                for label, key in indicadores
-                            ])
-                            _setta_dataframe(tabela, use_container_width=True, hide_index=True)
-                            d = resultado["comparativo"]
-                            a, b, c, d_col = st.columns(4)
-                            a.metric("OP-produtos somente na API", d["somente_api"])
-                            b.metric("OP-produtos somente no Excel", d["somente_excel"])
-                            c.metric("Quantidades divergentes", d["quantidades_diferentes"])
-                            d_col.metric("Solicitações/datas divergentes", d["solicitacoes_por_data_diferentes"])
-                            detalhamento = resultado.get("diagnostico_diferencas") or {}
-                            if detalhamento:
-                                st.markdown("#### ORIGEM DAS DIFERENÇAS DE QUANTIDADE")
+                                elif status_operacional == "PROCESSAR":
+                                    st.success("Dados estruturalmente aptos ao processamento.")
+                                else:
+                                    st.error(
+                                        "PROTEGER BASE ANTERIOR: anomalias volumosas ou estruturais "
+                                        "exigem investigação."
+                                    )
+                                    for motivo in politica["motivos_protecao"]:
+                                        st.caption(motivo)
                                 st.caption(
-                                    "Somente na API: contribuição das combinações OP/produto ausentes "
-                                    "no Excel. Alteração nas chaves existentes: diferença entre "
-                                    "quantidades das combinações presentes nas duas fontes."
+                                    "Avaliação técnica para futura sincronização. O Monitor "
+                                    "continua em modo de homologação, sem publicar dados."
                                 )
-                                _setta_dataframe(
-                                    pd.DataFrame(detalhamento["diferencas_por_origem"]),
-                                    use_container_width=True, hide_index=True,
+                            if resultado.get("homologacao_bloqueada"):
+                                st.caption(resultado["observacao"])
+                            if resultado.get("api") and resultado.get("excel"):
+                                base_mes = resultado["api"]
+                                base_excel = resultado["excel"]
+                                indicadores = (
+                                    ("Linhas brutas", "linhas"), ("OPs distintas", "ops"),
+                                    ("Códigos distintos", "produtos"),
+                                    ("Pares OP + código", "op_produto"),
+                                    ("Solicitações distintas", "solicitacoes_distintas"),
+                                    ("Quantidade necessária", "necessidade"),
+                                    ("Quantidade atendida", "atendimento"),
+                                    ("Pendência", "pendencia"),
+                                    ("Solicitações divergentes", "solicitacoes_divergentes"),
                                 )
-                                st.markdown("#### DATAS DE SOLICITAÇÃO DAS COMBINAÇÕES EXCLUSIVAS DA API")
-                                if detalhamento["datas_solicitacoes_apenas_api"]:
+                                if resultado.get("comparacao_parcial"):
+                                    st.warning(
+                                        "COMPARAÇÃO COM RESSALVAS: totais abaixo consideram somente "
+                                        "registros com chaves válidas. As exceções ficam em quarentena "
+                                        "e não precisam impedir o processamento dos demais materiais."
+                                    )
+                                tabela = pd.DataFrame([
+                                    {"Indicador": label, "API MES": base_mes[key],
+                                     "Relatório atual": base_excel[key],
+                                     "Diferença (API − atual)": round(float(base_mes[key]) - float(base_excel[key]), 4)}
+                                    for label, key in indicadores
+                                ])
+                                _setta_dataframe(tabela, use_container_width=True, hide_index=True)
+                                d = resultado["comparativo"]
+                                a, b, c, d_col = st.columns(4)
+                                a.metric("OP-produtos somente na API", d["somente_api"])
+                                b.metric("OP-produtos somente no Excel", d["somente_excel"])
+                                c.metric("Quantidades divergentes", d["quantidades_diferentes"])
+                                d_col.metric("Solicitações/datas divergentes", d["solicitacoes_por_data_diferentes"])
+                                detalhamento = resultado.get("diagnostico_diferencas") or {}
+                                if detalhamento:
+                                    st.markdown("#### ORIGEM DAS DIFERENÇAS DE QUANTIDADE")
+                                    st.caption(
+                                        "Somente na API: contribuição das combinações OP/produto ausentes "
+                                        "no Excel. Alteração nas chaves existentes: diferença entre "
+                                        "quantidades das combinações presentes nas duas fontes."
+                                    )
                                     _setta_dataframe(
-                                        pd.DataFrame(detalhamento["datas_solicitacoes_apenas_api"]),
+                                        pd.DataFrame(detalhamento["diferencas_por_origem"]),
                                         use_container_width=True, hide_index=True,
                                     )
-                                st.caption(
-                                    f'Exibindo até 12 datas das '
-                                    f'{detalhamento["total_datas_distintas_apenas_api"]} '
-                                    "datas distintas encontradas."
-                                )
-                                st.caption(detalhamento["observacao_datas"])
-                            if resultado["iguais_no_criterio_comparado"]:
-                                st.success("Os valores e as chaves comparados coincidem. A fonte NÃO foi publicada.")
-                            else:
-                                st.warning("Existem divergências: manter o Excel até a investigação e homologação.")
-                            st.caption(resultado["criterio"])
-                            st.caption(resultado["observacao"])
-
+                                    st.markdown("#### DATAS DE SOLICITAÇÃO DAS COMBINAÇÕES EXCLUSIVAS DA API")
+                                    if detalhamento["datas_solicitacoes_apenas_api"]:
+                                        _setta_dataframe(
+                                            pd.DataFrame(detalhamento["datas_solicitacoes_apenas_api"]),
+                                            use_container_width=True, hide_index=True,
+                                        )
+                                    st.caption(
+                                        f'Exibindo até 12 datas das '
+                                        f'{detalhamento["total_datas_distintas_apenas_api"]} '
+                                        "datas distintas encontradas."
+                                    )
+                                    st.caption(detalhamento["observacao_datas"])
+                                if resultado["iguais_no_criterio_comparado"]:
+                                    st.success("Os valores e as chaves comparados coincidem. A fonte NÃO foi publicada.")
+                                else:
+                                    st.warning("Existem divergências: manter o Excel até a investigação e homologação.")
+                                st.caption(resultado["criterio"])
+                                st.caption(resultado["observacao"])
+        st.html('<span class="setta-tab-ready" aria-hidden="true"></span>')
 
 
 def _render_mes_report_card(
@@ -1445,20 +1448,24 @@ def render_database() -> None:
         default="APIs", required=True, key="monitor_db_section_v3",
         label_visibility="collapsed",
     )
-    if view == "APIs":
-        _render_api_view(snapshot(st.session_state, "sources", store.list_sources))
-    elif view == "PRÉ-NOTAS":
-        _render_pre_notes_view(snapshot(st.session_state, "sources", store.list_sources))
-    elif view == "ENVIO MANUAL":
-        actor = render_manual_authorization(
-            st, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY,
-        )
-        if actor:
-            _render_manual_feeding(store.list_sources(), actor)
-    elif view == "CONSULTAS":
-        _render_data_consultations(snapshot(st.session_state, "sources", store.list_sources))
-    elif view == "MANUTENÇÃO":
-        _render_database_maintenance(store.list_sources())
+    st.html('<div class="setta-tab-loading setta-tab-loading-database" role="status" aria-live="polite">Carregando aba…</div>')
+    panel_index = ['APIs', 'PRÉ-NOTAS', 'ENVIO MANUAL', 'CONSULTAS', 'MANUTENÇÃO'].index(view)
+    with st.container(key=f"setta_panel_database_{panel_index}"):
+        if view == "APIs":
+            _render_api_view(snapshot(st.session_state, "sources", store.list_sources))
+        elif view == "PRÉ-NOTAS":
+            _render_pre_notes_view(snapshot(st.session_state, "sources", store.list_sources))
+        elif view == "ENVIO MANUAL":
+            actor = render_manual_authorization(
+                st, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY,
+            )
+            if actor:
+                _render_manual_feeding(store.list_sources(), actor)
+        elif view == "CONSULTAS":
+            _render_data_consultations(snapshot(st.session_state, "sources", store.list_sources))
+        elif view == "MANUTENÇÃO":
+            _render_database_maintenance(store.list_sources())
+        st.html('<span class="setta-tab-ready" aria-hidden="true"></span>')
 
 
 page = render_sidebar()

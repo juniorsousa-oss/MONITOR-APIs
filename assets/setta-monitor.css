@@ -152,3 +152,45 @@ body:has(.setta-shell-marker) [data-testid="stMain"] button[data-testid*="primar
  background:#f0f1f3!important;border-color:#dadde2!important;color:#6b7280!important
 }
 .stApp [data-testid="stFileUploaderDropzone"]{padding:10px 12px}
+
+/* Cada opção mantém um bloco próprio. Enquanto o controle muda imediatamente,
+   o bloco da opção anterior não pode aparecer sob o novo rótulo.
+   O topo, os KPIs e os controles permanecem visíveis durante o carregamento. */
+[data-testid="stElementContainer"]:has(.setta-tab-loading),
+[data-testid="stHtml"]:has(.setta-tab-loading),
+[data-testid="stElementContainer"]:has(.setta-tab-ready),
+[data-testid="stHtml"]:has(.setta-tab-ready){display:contents!important}
+.setta-tab-loading,.setta-tab-ready{display:none}
+.setta-tab-loading{align-items:center;gap:9px;padding:10px 14px;min-height:38px;box-sizing:border-box;
+ border:1px solid var(--inv-border);border-radius:10px;background:#fafafa;color:var(--inv-mute);font:.83rem Outfit,system-ui,sans-serif}
+.setta-tab-loading::before{content:"";display:inline-block;width:10px;height:10px;border:2px solid #ddd;border-top-color:var(--inv-accent);border-radius:50%;animation:setta-tab-spin .85s linear infinite}
+@keyframes setta-tab-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.setta-tab-loading::before{animation:none}}
+html[data-setta-inventory-navigating] [class*="st-key-setta_panel_"]{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(1)[aria-checked="true"]) [class*="st-key-setta_panel_monitor_"]:not(.st-key-setta_panel_monitor_0){display:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(1)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_0 .setta-tab-ready)) .setta-tab-loading-monitor{display:flex!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(1)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_0 .setta-tab-ready)) .st-key-setta_panel_monitor_0{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(2)[aria-checked="true"]) [class*="st-key-setta_panel_monitor_"]:not(.st-key-setta_panel_monitor_1){display:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_1 .setta-tab-ready)) .setta-tab-loading-monitor{display:flex!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_1 .setta-tab-ready)) .st-key-setta_panel_monitor_1{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(3)[aria-checked="true"]) [class*="st-key-setta_panel_monitor_"]:not(.st-key-setta_panel_monitor_2){display:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_2 .setta-tab-ready)) .setta-tab-loading-monitor{display:flex!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_2 .setta-tab-ready)) .st-key-setta_panel_monitor_2{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(4)[aria-checked="true"]) [class*="st-key-setta_panel_monitor_"]:not(.st-key-setta_panel_monitor_3){display:none!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_3 .setta-tab-ready)) .setta-tab-loading-monitor{display:flex!important}
+body:has(.st-key-monitor_view [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_monitor_3 .setta-tab-ready)) .st-key-setta_panel_monitor_3{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(1)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_0){display:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(1)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_0 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(1)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_0 .setta-tab-ready)) .st-key-setta_panel_database_0{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_1){display:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_1 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_1 .setta-tab-ready)) .st-key-setta_panel_database_1{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_2){display:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)) .st-key-setta_panel_database_2{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_3){display:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_3 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_3 .setta-tab-ready)) .st-key-setta_panel_database_3{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_4){display:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_4 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_4 .setta-tab-ready)) .st-key-setta_panel_database_4{visibility:hidden!important;pointer-events:none!important}
