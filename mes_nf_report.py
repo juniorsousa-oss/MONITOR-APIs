@@ -13,6 +13,7 @@ from io import BytesIO
 import re
 from typing import Callable, Iterable, Mapping
 from zipfile import ZipFile
+from defusedxml.ElementTree import fromstring
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
@@ -147,22 +148,20 @@ def prepare_mes_nf_report(raw: bytes, *, evidence: CoverageEvidence | None = Non
     """Read the raw XLSX once. Never infer a complete extraction from row mix."""
     if not raw or len(raw) > MAX_BYTES:
         raise ValueError("Excel MES vazio ou acima do limite.")
+    stamp = None
     try:
         with ZipFile(BytesIO(raw)) as z:
             if sum(i.file_size for i in z.infolist()) > MAX_UNPACKED:
                 raise ValueError("Excel MES descompactado acima do limite.")
+            if "docProps/core.xml" in z.namelist():
+                core = fromstring(z.read("docProps/core.xml"))
+                v = core.find("{http://purl.org/dc/terms/}created")
+                if v is not None and v.text:
+                    stamp = datetime.fromisoformat(v.text.replace("Z","+00:00"))
         book = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     except Exception as exc:
         raise ValueError("Excel MES inválido ou inseguro.") from exc
 
-    # XLSX core dates are only a conservative manual-screening indicator.
-    # They are NOT sufficient evidence for p_cobertura_integral=True.
-    created, modified = book.properties.created, book.properties.modified
-    stamp = None
-    if (isinstance(created, datetime) and isinstance(modified, datetime)
-            and abs(created-modified) <= timedelta(minutes=2)):
-        # Official export uses UTC core dates, as returned naive by openpyxl.
-        stamp = created.replace(tzinfo=timezone.utc) if created.tzinfo is None else created
     populated = []
     try:
         for sheet in book.worksheets:
@@ -249,10 +248,6 @@ def prepare_mes_nf_report(raw: bytes, *, evidence: CoverageEvidence | None = Non
     manual_reasons = []
     if baseline is not None and continuity_ok is not True:
         manual_reasons.append("CONTINUIDADE_HISTORICA_NAO_COMPROVADA")
-    if (stamp is None or stamp > clock + timedelta(minutes=2) or stamp < clock - timedelta(minutes=90)
-            or (previous_extracted_at is not None and (
-                previous_extracted_at.tzinfo is None or stamp < previous_extracted_at))):
-        manual_reasons.append("METADADOS_XLSX_ANTIGOS_OU_NAO_COMPROVADOS")
     if not launched or not pre_rows:
         manual_reasons.append("STATUS_PRE_NOTA_OU_NOTA_LANCADA_AUSENTE")
     if any(row["numero_nf"] is None for row in launched):
@@ -309,10 +304,9 @@ def publish_manual_mes_nf_report(prepared: PreparedMesReport, *,
               "continuity_missing": prepared.continuity_missing}
     if not prepared.manual_usable:
         return {**result, "status": "COBERTURA_NAO_COMPROVADA", "published": False}
-    if prepared.pre_notes_xlsx is None or prepared.workbook_extracted_at is None:
-        raise ValueError("Pré-notas ou metadados ausentes; nenhuma base foi publicada.")
+    if prepared.pre_notes_xlsx is None:
+        raise ValueError("Pré-notas ausentes; nenhuma base foi publicada.")
     payload = {
-        "p_extraido_em": prepared.workbook_extracted_at.isoformat(),
         "p_sha256": prepared.raw_sha256,
         "p_registros": list(prepared.all_rows),
         "p_total_origem": prepared.source_rows,
@@ -320,7 +314,8 @@ def publish_manual_mes_nf_report(prepared: PreparedMesReport, *,
     receipt = publish_overlay(payload)
     if isinstance(receipt, Mapping) and receipt.get("status") == "COBERTURA_NAO_COMPROVADA":
         return {**result, "status": "COBERTURA_NAO_COMPROVADA", "published": False,
-                "reasons": tuple(receipt.get("reasons") or ["CONTINUIDADE_HISTORICA_NAO_COMPROVADA"])}
+                "reasons": tuple(receipt.get("reasons") or ["CONTINUIDADE_HISTORICA_NAO_COMPROVADA"]),
+                "continuity_missing": receipt.get("continuity_missing", 0)}
     if (not isinstance(receipt, Mapping) or receipt.get("status") not in {"RECEBIDA","JA_RECEBIDA"}
             or receipt.get("somente_supressao") is not True or receipt.get("continuity_ok") is not True
             or not receipt.get("overlay_id")
@@ -348,33 +343,32 @@ def publish_manual_mes_upload(file_name: str, raw: bytes, *,
     if publish_pre_notes is None:
         from data_store import save_public_nf_report
         publish_pre_notes = save_public_nf_report
+    # Legacy, explicitly filtered Pré-notas from existing routine; never call
+    # the anti-charge overlay or refresh the official integral.
+    if prepared.counts[PRE] == prepared.source_rows:
+        receipt = publish_pre_notes("mes_pre_notas", file_name, raw)
+        return {"status":"PUBLICADO_PRE_NOTAS_LEGADO", "published":True,
+                "counts":prepared.counts, "coverage_integral":False,
+                "reasons":("SEGUNDA_CONFERENCIA_NAO_ATUALIZADA",), "pre_notes_receipt":receipt}
     if publish_overlay is None:
-        publish_overlay = _submit_overlay_server
+        publish_overlay = lambda _payload: _submit_overlay_server(raw)
     return publish_manual_mes_nf_report(prepared, publish_pre_notes=publish_pre_notes,
                                        publish_overlay=publish_overlay)
 
 
-def _submit_overlay_server(payload):
-    """Server-side Streamlit call. No browser client or secret exposure."""
-    import os
+def _submit_overlay_server(raw):
+    """Edge independently parses the ORIGINAL XLSX, never trusts our JSON,
+    and can only contribute positive evidence. No additional secret.
+    """
     import requests
     from data_store import CENTRAL_SUPABASE_URL, CENTRAL_SUPABASE_ANON_KEY
-    secret = os.getenv("MONITOR_MES_INGEST_SECRET", "").strip()
-    if not secret:
-        try:
-            import streamlit as st
-            secret = str(st.secrets.get("MONITOR_MES_INGEST_SECRET", "")).strip()
-        except Exception:
-            pass
-    if len(secret) < 32:
-        return {"status":"COBERTURA_NAO_COMPROVADA",
-                "reasons":["SERVICO_MES_MANUAL_NAO_CONFIGURADO"]}
     try:
         response = requests.post(
             CENTRAL_SUPABASE_URL + "/functions/v1/nf-mes-manual-ingest",
             headers={"Authorization":f"Bearer {CENTRAL_SUPABASE_ANON_KEY}",
-                     "apikey":CENTRAL_SUPABASE_ANON_KEY,
-                     "x-monitor-mes-secret":secret}, json=payload, timeout=60,
+                     "apikey":CENTRAL_SUPABASE_ANON_KEY",
+                     "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+            data=raw, timeout=60,
         )
         if not response.ok:
             return {"status":"COBERTURA_NAO_COMPROVADA",
