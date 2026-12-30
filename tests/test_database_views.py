@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -98,6 +99,52 @@ class DatabaseNavigationTests(unittest.TestCase):
                     writes.append(node.args[0].value)
         self.assertCountEqual(writes, mutations.values())
 
+    def test_manual_upload_uses_actor_for_each_real_branch_and_preserves_payload(self):
+        raw = b"excel-validado"
+        digest = hashlib.sha256(raw).hexdigest()
+        data = [
+            dict(source_key="analitico", name="Analítico", source_system="ERP",
+                 content_sha256=digest, normalized_available=True),
+            dict(source_key="nf", name="NF", source_system="ERP",
+                 content_sha256=digest, normalized_available=False),
+            dict(source_key="mes_pre_notas", name="Pré-notas", source_system="MES",
+                 content_sha256="anterior", normalized_available=True),
+        ]
+        st = MagicMock()
+        st.session_state = {}
+        st.multiselect.return_value = ["Analítico · ERP", "NF · ERP", "Pré-notas · MES"]
+        st.file_uploader.side_effect = [
+            SimpleNamespace(name=f"{source['source_key']}.xlsx", getvalue=lambda: raw)
+            for source in data
+        ]
+        st.button.return_value = True
+        store = SimpleNamespace(
+            CLOSING_MOVEMENT_KEYS=set(), format_dt=Mock(return_value="—"),
+            build_normalized_source=Mock(return_value=(None, 3)),
+            touch_source=Mock(), backfill_normalized_source=Mock(), save_report=Mock(),
+        )
+        actor = SimpleNamespace(
+            mutate=Mock(side_effect=lambda action, key, callback, *args, **kwargs: callback(*args, **kwargs)),
+            audit_warnings=[],
+        )
+        scope = load_functions(
+            ["_render_manual_feeding"], st=st, section_band=Mock(), store=store,
+            hashlib=hashlib, PLANNING_EXTENSIONS=(), PLANNING_SHEETS={},
+        )
+        scope["_render_manual_feeding"](data, actor)
+        self.assertEqual([call.args[:2] for call in actor.mutate.call_args_list],
+                         [("touch", "analitico"), ("backfill", "nf"), ("save", "mes_pre_notas")])
+        store.touch_source.assert_called_once_with("analitico")
+        store.backfill_normalized_source.assert_called_once_with("nf")
+        store.save_report.assert_called_once_with(
+            "mes_pre_notas", "mes_pre_notas.xlsx", raw,
+            rows_count=3, origin="MES", max_attempts=3,
+        )
+        self.assertEqual(store.build_normalized_source.call_count, 3)
+        self.assertIn("Atualizado: NF · Pré-notas", st.session_state["_central_feed_receipt"])
+        self.assertIn("sem alteração: Analítico", st.session_state["_central_feed_receipt"])
+        st.rerun.assert_called_once()
+
     def test_apis_and_pre_notes_are_disjoint_and_preserve_direct_mes_action(self):
         data = sources()
         st = MagicMock()
@@ -186,27 +233,36 @@ class DatabaseNavigationTests(unittest.TestCase):
         queue.assert_not_called()
 
     def test_consultation_card_never_invokes_or_schedules_mes_action(self):
-        st = MagicMock()
-        st.session_state = {}
-        st.container.return_value = nullcontext()
-        guard = Mock()
-        poll = Mock()
-        scope = load_functions(
-            ["_render_mes_report_card"], st=st, _mes_manual_guard=guard,
-            _mes_await_derived=poll,
-            ui_components=SimpleNamespace(esc=str, mes_source_display=Mock(return_value={
-                "health": "ONLINE", "mode": "API", "badge": "API CONFIGURADA",
-                "connected": True, "published": True,
-            })),
-            estado_relatorio_tratado=Mock(return_value=("PROCESSANDO", 1)),
-        )
-        scope["_render_mes_report_card"]({"version": 2}, {}, {}, allow_reprocess=False)
-        st.markdown.assert_called_once()
-        st.warning.assert_called_once()
-        st.button.assert_not_called()
-        guard.assert_not_called()
-        poll.assert_not_called()
-        self.assertEqual(st.session_state, {})
+        phases = [("PROCESSANDO", 1), ("ERRO_CONVERSOR", 1), ("CONCLUIDO", 2)]
+        for phase, treated_version in phases:
+            with self.subTest(phase=phase):
+                st = MagicMock()
+                st.session_state = {}
+                st.container.return_value = nullcontext()
+                guard = Mock()
+                poll = Mock()
+                scope = load_functions(
+                    ["_render_mes_report_card"], st=st, _mes_manual_guard=guard,
+                    _mes_await_derived=poll,
+                    ui_components=SimpleNamespace(esc=str, mes_source_display=Mock(return_value={
+                        "health": "ONLINE", "mode": "API", "badge": "API CONFIGURADA",
+                        "connected": True, "published": True,
+                    })),
+                    estado_relatorio_tratado=Mock(return_value=(phase, treated_version)),
+                )
+                scope["_render_mes_report_card"]({"version": 2}, {}, {}, allow_reprocess=False)
+                st.markdown.assert_called_once()
+                if phase == "CONCLUIDO":
+                    st.warning.assert_not_called()
+                    st.caption.assert_called_once_with("Fonte e Relatório Geral Tratado sincronizados: v2.")
+                else:
+                    st.warning.assert_called_once()
+                    self.assertIn("Fonte v2 recebida, mas Tratado v1", st.warning.call_args.args[0])
+                    st.caption.assert_not_called()
+                st.button.assert_not_called()
+                guard.assert_not_called()
+                poll.assert_not_called()
+                self.assertEqual(st.session_state, {})
 
     def test_consultations_only_list_sources_and_bases_and_select_read_only_card(self):
         source = ast.unparse(FUNCS["_render_data_consultations"])

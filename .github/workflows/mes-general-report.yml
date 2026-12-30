@@ -62,3 +62,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_mes_pendencia_linha_1611.py' -v
           python -m unittest discover -s tests -p 'test_mes_manual_diagnostics.py' -v
           python -m unittest discover -s tests -p 'test_mes_pre_notas.py' -v
+          python -m unittest discover -s tests -p 'test_source_contracts.py' -v
