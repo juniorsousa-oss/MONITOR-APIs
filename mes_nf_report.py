@@ -366,7 +366,7 @@ def _submit_overlay_server(raw):
         response = requests.post(
             CENTRAL_SUPABASE_URL + "/functions/v1/nf-mes-manual-ingest",
             headers={"Authorization":f"Bearer {CENTRAL_SUPABASE_ANON_KEY}",
-                     "apikey":CENTRAL_SUPABASE_ANON_KEY",
+                     "apikey":CENTRAL_SUPABASE_ANON_KEY,
                      "Content-Type":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
             data=raw, timeout=60,
         )
