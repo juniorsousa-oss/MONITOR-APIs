@@ -51,7 +51,7 @@ def _root_tag(raw):
             forbid_dtd=True, forbid_entities=True, forbid_external=True,
         )
         return next(parser)[1].tag
-    except (ParseError, DefusedXmlException, ValueError, StopIteration) as exc:
+    except (ParseError, DefusedXmlException, ValueError, LookupError, UnicodeError, StopIteration) as exc:
         raise ValueError("XML inválido ou inseguro.") from exc
 
 
@@ -87,7 +87,7 @@ def fiscal_key(raw):
         return ""
     try:
         root = fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
-    except (ParseError, DefusedXmlException, ValueError):
+    except (ParseError, DefusedXmlException, ValueError, LookupError, UnicodeError):
         return ""
     return _fiscal_identity(root, strict=False)[1]
 
@@ -189,7 +189,7 @@ def classify_file(name, raw):
             raise ValueError("XML fiscal maior que 4 MB.")
         try:
             root = fromstring(raw, forbid_dtd=True, forbid_entities=True, forbid_external=True)
-        except (ParseError, DefusedXmlException, ValueError) as exc:
+        except (ParseError, DefusedXmlException, ValueError, LookupError, UnicodeError) as exc:
             raise ValueError("XML fiscal inválido ou inseguro.") from exc
         kind, key = _fiscal_identity(root)
         if not kind or not key:
@@ -235,6 +235,10 @@ def classify_bundle(uploads) -> Selection:
             destination, routed = classify_file(safe, raw)
         except ValueError as exc:
             selection.records.append(_record(safe, "—", "INVÁLIDO", str(exc)))
+            return
+        except Exception:
+            # Erros do leitor de planilhas/XML não impedem os demais arquivos do lote.
+            selection.records.append(_record(safe, "—", "INVÁLIDO", "Arquivo ilegível ou incompatível."))
             return
         fingerprint = hashlib.sha256(raw).hexdigest()
         if fingerprint in seen:
@@ -310,14 +314,14 @@ def classify_bundle(uploads) -> Selection:
                             raise _BundleLimit("Os ZIPs excedem 200 MB descompactados. Nenhum arquivo foi enviado.")
                         try:
                             extracted = archive.read(member)
-                        except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, NotImplementedError):
+                        except Exception:
                             count_file()
                             selection.records.append(_record(safe, "—", "INVÁLIDO", "Não foi possível ler o arquivo no ZIP."))
                             continue
                         add(safe, extracted)
             except _BundleLimit:
                 raise
-            except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, NotImplementedError):
+            except Exception:
                 count_file()
                 selection.records.append(_record(name, "—", "INVÁLIDO", "ZIP inválido ou ilegível."))
             else:

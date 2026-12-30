@@ -106,6 +106,16 @@ class ClassificationTests(unittest.TestCase):
                 self.assertFalse(result.fiscal)
                 self.assertEqual(result.records[0]["RESULTADO"], "INVÁLIDO")
 
+    def test_unexpected_reader_failure_does_not_abort_other_files(self):
+        raw = b'<?xml version="1.0" encoding="unknown-encoding"?><NFe/>'
+        result = bundle.classify_bundle([upload("invalido.xml", raw), upload("ok.xml", fiscal())])
+        self.assertEqual(result.records[0]["RESULTADO"], "INVÁLIDO")
+        self.assertEqual(len(result.fiscal), 1)
+        with patch.object(bundle, "_spreadsheet_headers", side_effect=RuntimeError("malformed")):
+            result = bundle.classify_bundle([upload("erro.csv", b"x"), upload("ok.xml", fiscal())])
+        self.assertEqual(result.records[0]["RESULTADO"], "INVÁLIDO")
+        self.assertEqual(len(result.fiscal), 1)
+
     def test_zip_deduplicates_contents_and_rejects_traversal(self):
         report = workbook_xml()
         nf = fiscal()
