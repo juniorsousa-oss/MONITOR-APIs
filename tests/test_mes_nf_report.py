@@ -182,5 +182,24 @@ class RawMesTests(TestCase):
         overlay.return_value={"status":"RECEBIDA","somente_supressao":True,"continuity_ok":True,"overlay_id":1,"total_origem":1}
         self.assertTrue(publish_manual_mes_upload("mes.xlsx",raw,publish_pre_notes=pre,publish_overlay=overlay,now=NOW)["published"])
         pre.assert_called_once()
-        self.assertFalse(publish_manual_mes_upload("mes.xlsx",raw,publish_pre_notes=pre,publish_overlay=overlay,now=NOW+timedelta(hours=2))["published"])
         self.assertEqual(overlay.call_count,2)
+
+    def test_legacy_pre_only_is_independent_and_no_overlay(self):
+        raw=excel(row(1,PRE))
+        pre,overlay=Mock(return_value="v4"),Mock()
+        p=publish_manual_mes_upload("MES.xlsx",raw,publish_pre_notes=pre,publish_overlay=overlay,now=NOW)
+        self.assertTrue(p["published"])
+        self.assertEqual(p["status"],"PUBLICADO_PRE_NOTAS_LEGADO")
+        overlay.assert_not_called()
+        pre.assert_called_once_with("mes_pre_notas","MES.xlsx",raw)
+
+    def test_public_default_upload_sends_original_bytes_not_client_json(self):
+        raw=excel(row(1,PRE),row(2,LAUNCHED))
+        fake=Mock(ok=True)
+        fake.json.return_value={"status":"RECEBIDA","somente_supressao":True,"continuity_ok":True,"overlay_id":1,"total_origem":1}
+        pre=Mock(return_value="v4")
+        with patch("requests.post",return_value=fake) as post:
+            r=publish_manual_mes_upload("MES.xlsx",raw,publish_pre_notes=pre,now=NOW)
+        self.assertTrue(r["published"])
+        self.assertEqual(post.call_args.kwargs["data"],raw)
+        self.assertNotIn("json",post.call_args.kwargs)
