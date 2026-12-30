@@ -20,6 +20,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_mes_refresh_flow.py' -v
       - name: Testar fila protegida de solicitações ao Sparks
         run: python -m unittest discover -s tests -p 'test_sparks_refresh.py' -v
+      - name: Testar isolamento das abas do Banco de Dados
+        run: python -m unittest discover -s tests -p 'test_database_views.py' -v
       - name: Validate UI contract
         run: |
           python - <<'PY'

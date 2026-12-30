@@ -44,7 +44,7 @@ class MesCardTests(unittest.TestCase):
         tree = ast.parse(source)
         database = next(
             fn for fn in tree.body if isinstance(fn, ast.FunctionDef)
-            and fn.name == "render_database"
+            and fn.name == "_render_general_source_card"
         )
         db_source = ast.get_source_segment(source, database)
         self.assertIn(
@@ -97,7 +97,7 @@ class MesCardTests(unittest.TestCase):
         )
         database = next(
             fn for fn in tree.body if isinstance(fn, ast.FunctionDef)
-            and fn.name == "render_database"
+            and fn.name == "_render_general_source_card"
         )
         card_code = ast.get_source_segment(source, card)
         database_code = ast.get_source_segment(source, database)
@@ -106,6 +106,7 @@ class MesCardTests(unittest.TestCase):
         self.assertIn("mes_atualizar_agora", card_code)
         self.assertIn("_render_mes_report_card(", database_code)
         self.assertIn("mes_receptor,", database_code)
+        self.assertIn("allow_reprocess=allow_reprocess", database_code)
         self.assertIn("_mes_await_derived()", card_code)
         self.assertNotIn("Código privado de homologação", card_code)
         self.assertNotIn("RELATÓRIO GERAL · API MES", database_code)

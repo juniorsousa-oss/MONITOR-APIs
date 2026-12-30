@@ -34,6 +34,7 @@ from streamlit_autorefresh import st_autorefresh
 import data_store as store
 import monitor_logic as monitor
 import sparks_refresh
+from monitor_manual_auth import render_manual_authorization
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
 from ui import api_card, derived_card, inject_css, kpi_grid, logo_html, section_band, source_card
@@ -698,8 +699,10 @@ def render_monitor() -> None:
 
 
 
-def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | None = None) -> None:
-    """Cartão da fonte MES com ação real de reprocessamento no próprio cartão."""
+def _render_mes_report_card(
+    source: dict, mes_api: dict, treated_base: dict | None = None, *, allow_reprocess: bool,
+) -> None:
+    """Cartão do Relatório Geral. Consultas exibem somente o estado persistido."""
     state = ui_components.mes_source_display(source, mes_api)
     esc = ui_components.esc
     status = str(source.get("status") or "AGUARDANDO").upper()
@@ -745,7 +748,7 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
         )
         treated_base = treated_base or {}
         phase, treated_ver = estado_relatorio_tratado(version, treated_base)
-        if phase in {"PROCESSANDO", "ERRO_CONVERSOR"} and version > 0:
+        if allow_reprocess and phase in {"PROCESSANDO", "ERRO_CONVERSOR"} and version > 0:
             # Também acompanha uma atualização agendada por outra sessão.
             st.session_state["_mes_pending_version"] = max(
                 int(st.session_state.get("_mes_pending_version") or 0), version
@@ -757,6 +760,10 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
             )
         else:
             st.caption(f"Fonte e Relatório Geral Tratado sincronizados: v{version}.")
+
+        # A aba Consultas não executa reprocessamento, nem mantém uma ação pendente.
+        if not allow_reprocess:
+            return
 
         # Sem PIN de homologação adicional. O token MES continua exclusivo
         # do servidor; aplica-se bloqueio de concorrência e intervalo mínimo
@@ -850,12 +857,26 @@ def _render_mes_report_card(source: dict, mes_api: dict, treated_base: dict | No
                 st.info(msg)
 
 
-def _render_api_sources(sources):
-    """Envio público limitado às três fontes; o clique apenas registra o pedido."""
+def _render_api_sources(sources, *, source_keys):
+    """Solicitações públicas para fontes explícitas; só o clique registra pedido."""
     by_key = {source["source_key"]: source for source in sources}
+    entries = [(key, label) for key, label in sparks_refresh.SOURCES if key in source_keys]
     st.caption("O pedido entra na fila do Sparks. A carga não é imediata.")
-    with st.container(border=True, gap="small", key="central_api_feed_compact"):
-        for source_key, label in sparks_refresh.SOURCES:
+    receipts = st.session_state.setdefault("_central_sparks_public_receipts", {})
+    # Mantém o recibo de sessões abertas na versão anterior, sem mostrá-lo na aba errada.
+    legacy_receipt = st.session_state.pop("_central_sparks_public_receipt", None)
+    if legacy_receipt:
+        old_label, old_result = legacy_receipt
+        for key, label in sparks_refresh.SOURCES:
+            if label == old_label:
+                receipts.setdefault(key, old_result)
+                break
+    panel_key = (
+        "central_pre_notes_feed_compact"
+        if source_keys == {"mes_pre_notas"} else "central_api_feed_compact"
+    )
+    with st.container(border=True, gap="small", key=panel_key):
+        for source_key, label in entries:
             source = by_key.get(source_key) or {}
             name_col, checked_col, action_col = st.columns([2, 3, 2], gap="small", vertical_alignment="center")
             name_col.markdown(f"**{label}**")
@@ -868,12 +889,13 @@ def _render_api_sources(sources):
                 f"Solicitar · {label}", disabled=not source,
                 width="stretch", key=f"central_sparks_public_{source_key}",
             ):
-                result = sparks_refresh.request_update(
+                receipts[source_key] = sparks_refresh.request_update(
                     source_key, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY
                 )
-                st.session_state["_central_sparks_public_receipt"] = (label, result)
-    if receipt := st.session_state.get("_central_sparks_public_receipt"):
-        label, result = receipt
+    for source_key, label in entries:
+        result = receipts.get(source_key)
+        if result is None:
+            continue
         if result == "queued":
             st.success(f"{label}: pedido registrado. Ainda não foi atualizado.")
         elif result == "already_active":
@@ -888,23 +910,58 @@ def _render_api_sources(sources):
             st.warning(f"{label}: não foi possível confirmar o pedido. Aguarde antes de tentar novamente.")
 
 
-def _render_feeding(sources):
-    section_band("ALIMENTAÇÃO", "Atualizar fontes", "")
+def _source_labels(source):
+    return {
+        **source,
+        "last_update_label": store.format_dt(source.get("last_received_at") or source.get("last_update_at")),
+        "content_update_label": store.format_dt(source.get("last_update_at")),
+    }
+
+
+def _render_general_source_card(source, *, allow_reprocess):
+    # Usa o estado persistido, sem ler a série de 24 horas de todas as APIs.
+    mes_receptor = next((api for api in store.list_apis(include_demo=False)
+                         if api.get("health_mode") == "MES_GENERAL_REPORT"), {})
+    treated = next((base for base in store.list_derived_bases()
+                    if base.get("key") == "relatorio_geral_tratado"), {})
+    _render_mes_report_card(_source_labels(source), mes_receptor, treated,
+                            allow_reprocess=allow_reprocess)
+
+
+def _render_api_view(sources):
+    section_band("APIs", "Solicitar atualização de fontes", "")
+    _render_api_sources(sources, source_keys={"relatorio_geral", "pmp"})
+    general = next((source for source in sources
+                    if source.get("source_key") == "relatorio_geral"), None)
+    if general:
+        with st.expander("RELATÓRIO GERAL · ATUALIZAÇÃO DIRETA", expanded=False):
+            _render_general_source_card(general, allow_reprocess=True)
+
+
+def _render_pre_notes_view(sources):
+    section_band("PRÉ-NOTAS", "Pré-notas lançadas no MES", "")
+    _render_api_sources(sources, source_keys={"mes_pre_notas"})
+    source = next((item for item in sources
+                   if item.get("source_key") == "mes_pre_notas"), None)
+    if source:
+        st.markdown(source_card(_source_labels(source)), unsafe_allow_html=True)
+        if source.get("normalized_available"):
+            st.caption("JSON disponível para o Controle de NFs.")
+        elif source.get("version"):
+            st.warning("Arquivo recebido; JSON ainda indisponível para o Controle de NFs.")
+
+
+def _render_manual_feeding(sources, actor):
+    """Fluxo de upload de uma sessão autorizada; cada escrita é auditada."""
+    section_band("ENVIO MANUAL", "Atualizar fontes", "")
     source_map = {
         f"{item['name']} · {item['source_system']}": item
         for item in sources if item.get("source_key") != "movimentacao"
     }
     if receipt := st.session_state.pop("_central_feed_receipt", None):
         st.success(receipt)
-
-    mode = st.segmented_control(
-        "Tipo de envio", ["APIs", "ENVIO MANUAL"],
-        default="APIs", required=True, key="central_feed_mode_v2",
-        label_visibility="collapsed",
-    )
-    if mode == "APIs":
-        _render_api_sources(sources)
-        return
+    for warning in st.session_state.pop("_central_feed_audit_warnings", []):
+        st.warning(warning)
 
     selected_labels = st.multiselect(
         "FONTES A ATUALIZAR", list(source_map),
@@ -1010,7 +1067,7 @@ def _render_feeding(sources):
                     # reprocessa consumidores. Ainda assim registramos que o
                     # usuário conferiu/enviou novamente a fonte hoje.
                     try:
-                        store.touch_source(source_key)
+                        actor.mutate("touch", source_key, store.touch_source, source_key)
                     except Exception:
                         failed_sources.append((source["name"], "Não foi possível registrar a conferência"))
                         progress.progress(index / total)
@@ -1028,7 +1085,7 @@ def _render_feeding(sources):
                         f"{source['name']} já possui o bruto atual. Gerando formato técnico..."
                     )
                     try:
-                        store.backfill_normalized_source(source_key)
+                        actor.mutate("backfill", source_key, store.backfill_normalized_source, source_key)
                         updated_names.append(source["name"])
                         done_hashes[source_key] = fingerprint
                     except Exception as exc:
@@ -1044,8 +1101,8 @@ def _render_feeding(sources):
 
                 status.write(f"Atualizando {source['name']}...")
                 try:
-                    store.save_report(
-                        source_key,
+                    actor.mutate(
+                        "save", source_key, store.save_report, source_key,
                         item["file"].name,
                         item["raw"],
                         rows_count=item["rows_count"],
@@ -1063,6 +1120,8 @@ def _render_feeding(sources):
             progress.empty()
 
             if failed_sources:
+                for warning in actor.audit_warnings:
+                    st.warning(warning)
                 completed = updated_names + skipped_names
                 if completed:
                     st.success(
@@ -1085,6 +1144,8 @@ def _render_feeding(sources):
                 if skipped_names:
                     parts.append("Conferido, sem alteração: " + " · ".join(skipped_names))
                 st.session_state["_central_feed_receipt"] = " | ".join(parts)
+                if actor.audit_warnings:
+                    st.session_state["_central_feed_audit_warnings"] = list(actor.audit_warnings)
                 st.rerun()
 
 
@@ -1240,16 +1301,10 @@ def _render_database_maintenance(sources):
         st.rerun()
 
 
-def render_database() -> None:
-    render_header("BANCO DE DADOS | SETTA", "Alimentação e situação das fontes", "CENTRAL DE DADOS")
-    sources = store.list_sources()
-    _render_feeding(sources)
-
-    view = st.segmented_control("Consultar dados", ["Fontes", "Bases derivadas", "Manutenção"],
-                                default="Fontes", required=True, key="monitor_db_view")
-    if view == "Manutenção":
-        _render_database_maintenance(sources)
-        return
+def _render_data_consultations(sources):
+    section_band("CONSULTAS", "Consultar fontes e bases derivadas", "")
+    view = st.segmented_control("Consultar dados", ["Fontes", "Bases derivadas"],
+                                default="Fontes", required=True, key="monitor_db_consultation_v3")
     items = ([item for item in sources if item.get("source_key") != "movimentacao"]
              if view == "Fontes" else _derived_with_materials())
     search, filters = st.columns([2, 1])
@@ -1278,18 +1333,9 @@ def render_database() -> None:
     if view == "Bases derivadas":
         st.markdown(derived_card(selected), unsafe_allow_html=True)
         return
-    selected = {
-        **selected,
-        "last_update_label": store.format_dt(selected.get("last_received_at") or selected.get("last_update_at")),
-        "content_update_label": store.format_dt(selected.get("last_update_at")),
-    }
+    selected = _source_labels(selected)
     if chosen == "relatorio_geral":
-        # Usa o estado persistido, sem ler a série de 24 horas de todas as APIs.
-        mes_receptor = next((api for api in store.list_apis(include_demo=False)
-                             if api.get("health_mode") == "MES_GENERAL_REPORT"), {})
-        treated = next((base for base in store.list_derived_bases()
-                        if base.get("key") == "relatorio_geral_tratado"), {})
-        _render_mes_report_card(selected, mes_receptor, treated)
+        _render_general_source_card(selected, allow_reprocess=False)
     else:
         if chosen == "pmp":
             pmp = next((api for api in store.list_apis(include_demo=False)
@@ -1311,6 +1357,30 @@ def render_database() -> None:
                 st.caption("JSON disponível para o Controle de NFs.")
             elif selected.get("version"):
                 st.warning("Arquivo recebido; JSON ainda indisponível para o Controle de NFs.")
+
+
+def render_database() -> None:
+    render_header("BANCO DE DADOS | SETTA", "Alimentação e situação das fontes", "CENTRAL DE DADOS")
+    sources = store.list_sources()
+    view = st.segmented_control(
+        "Seções do banco de dados", ["APIs", "PRÉ-NOTAS", "ENVIO MANUAL", "CONSULTAS", "MANUTENÇÃO"],
+        default="APIs", required=True, key="monitor_db_section_v3",
+        label_visibility="collapsed",
+    )
+    if view == "APIs":
+        _render_api_view(sources)
+    elif view == "PRÉ-NOTAS":
+        _render_pre_notes_view(sources)
+    elif view == "ENVIO MANUAL":
+        actor = render_manual_authorization(
+            st, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY,
+        )
+        if actor:
+            _render_manual_feeding(sources, actor)
+    elif view == "CONSULTAS":
+        _render_data_consultations(sources)
+    elif view == "MANUTENÇÃO":
+        _render_database_maintenance(sources)
 
 
 page = render_sidebar()
