@@ -72,7 +72,7 @@
 
   function watch() {
     if (frame || !pending) return;
-    frame = requestAnimationFrame(() => {
+    frame = window.setTimeout(() => {
       frame = 0;
       if (!pending) return;
       const work = document.querySelector(bodySelector);
@@ -91,13 +91,18 @@
         return;
       }
       watch();
-    });
+    }, 80);
   }
 
   document.addEventListener('click', event => {
     if (!(event.target instanceof Element)) return;
     if (event.target.closest(toggleSelector)) {
       setDrawer(!drawerOpen());
+      return;
+    }
+    if (pending && event.target.closest(bodySelector)) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     const button = event.target.closest('.st-key-setta_route_list button');
@@ -120,6 +125,11 @@
   }, true);
 
   document.addEventListener('keydown', event => {
+    if (pending && event.target instanceof Element && event.target.closest(bodySelector) && !event.target.closest(toggleSelector) && ['Enter', ' '].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.defaultPrevented || event.key !== 'Escape' || !drawerOpen()) return;
     if (!(event.target instanceof Element) ||
         !event.target.closest(sidebarSelector + ',' + toggleSelector)) return;

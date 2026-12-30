@@ -46,7 +46,7 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertIn("Última conferência:", funcs["_render_pre_notes_report"])
         self.assertNotIn("Exporte Conferência", funcs["_render_pre_notes_report"])
         self.assertIn("publish_manual_mes_upload", funcs["_render_pre_notes_report"])
-        helper = Path("mes_nf_report.py").read_text(encoding="utf-8")
+        helper = (ROOT / "mes_nf_report.py").read_text(encoding="utf-8")
         self.assertIn("PUBLICADO_PRE_NOTAS_LEGADO", helper)
         self.assertIn("save_public_nf_report", helper)
         self.assertIn("'mes_pre_notas'", feeding)
@@ -59,7 +59,7 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertNotIn("SERVICE_ROLE", public_ui)
         self.assertIn("source_keys={'relatorio_geral', 'pmp', 'mes_pre_notas'}", funcs["_render_api_view"])
         self.assertNotIn("_render_api_sources(", funcs["_render_pre_notes_view"])
-        self.assertIn("_render_manual_feeding(sources, actor)", funcs["render_database"])
+        self.assertIn("_render_manual_feeding(store.list_sources(), actor)", funcs["render_database"])
 
 
 

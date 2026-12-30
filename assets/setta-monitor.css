@@ -29,18 +29,15 @@
 .setta-drawer-toggle[aria-expanded="true"]::after{content:"";transform:rotate(-45deg)}
 .setta-drawer-toggle:hover{background:#555}
 .setta-drawer-toggle:focus-visible{outline:2px solid var(--inv-accent);outline-offset:2px}
-/* O conteúdo antigo não participa da troca; fora dela, os widgets
-   mantêm seu funcionamento e o Streamlit pode atualizar a página normal. */
+/* Mantém o conteúdo anterior visível enquanto a vista seguinte monta.
+   Bloqueia cliques nele durante a troca e conserva o menu disponível. */
 .setta-inv-route-loader{display:none}
 html[data-setta-inventory-navigating] [data-testid="stMainBlockContainer"],
-html[data-setta-inventory-navigating] [data-testid="stMainBlockContainer"] *{visibility:hidden!important;pointer-events:none!important}
-html[data-setta-inventory-navigating] [data-testid="stMainBlockContainer"] :is(
- .setta-inv-top,.setta-inv-top *,.setta-inv-route-loader
-){visibility:visible!important}
+html[data-setta-inventory-navigating] [data-testid="stMainBlockContainer"] *{pointer-events:none!important}
 html[data-setta-inventory-navigating] [data-testid="stMainBlockContainer"] .setta-drawer-toggle{pointer-events:auto!important}
 html[data-setta-inventory-navigating] .setta-inv-route-loader{
- display:block;position:fixed;top:calc(var(--inv-top) + 20px);left:50%;transform:translateX(-50%);z-index:910;
- color:var(--inv-mute);font:.875rem Outfit,system-ui,sans-serif;
+ display:block;position:fixed;top:calc(var(--inv-top) + 6px);right:16px;z-index:910;
+ padding:5px 10px;border-radius:8px;background:var(--inv-ink);color:#fff;font:.75rem Outfit,system-ui,sans-serif;
 }
 .setta-inv-intro{padding-top:12px}.setta-inv-breadcrumb{font-size:.75rem;color:var(--inv-mute)}
 .setta-inv-intro h1{font-size:clamp(1.45rem,3vw,1.95rem)!important;font-weight:780;letter-spacing:-.035em;line-height:1.15;margin:4px 0 3px;padding:0;color:var(--inv-ink)}

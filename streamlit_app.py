@@ -41,9 +41,10 @@ from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
 from ui import api_card, derived_card, inject_css, kpi_grid, logo_html, section_band, source_card
 import ui as ui_components
+from view_cache import snapshot, invalidate
 
 TZ = ZoneInfo("America/Sao_Paulo")
-VISUAL_CONFIG = store.load_visual_config()
+VISUAL_CONFIG = snapshot(st.session_state, "visual", store.load_visual_config, ttl=60)
 
 
 @st.cache_resource
@@ -86,6 +87,7 @@ def _mes_await_derived():
                 f"Tratado v{treated} sincronizados. Apenas uma consulta MES."
             ),
         }
+        invalidate(st.session_state)
         st.rerun()
     elif status == "ERRO_CONVERSOR":
         st.error(
@@ -300,6 +302,7 @@ def render_api_registration() -> None:
                     }
                 )
                 st.success("API cadastrada.")
+                invalidate(st.session_state)
                 st.rerun()
             except Exception as exc:
                 st.error(f"Não foi possível salvar a API: {exc}")
@@ -352,9 +355,14 @@ def _render_selected_api(apis, *, maintenance=False):
         if api.get("active", True) and st.button("Revalidar conexão", key="monitor_revalidate"):
             try:
                 with st.spinner("Verificando conexão..."):
-                    result = monitor.restart_api(api)
+                    current_api = next((item for item in store.list_apis(include_demo=False)
+                                        if str(item.get("id")) == selected_id), None)
+                    if not current_api or not current_api.get("active", True):
+                        raise ValueError("API indisponível ou desativada. Atualize a tela.")
+                    result = monitor.restart_api(current_api)
                 outcome = str(result.get("status") or "SEM DADOS")
                 st.session_state["_monitor_check_notice"] = f"{api.get('name')}: {outcome}."
+                invalidate(st.session_state)
                 st.rerun()
             except Exception as exc:
                 st.error(f"Não foi possível revalidar a conexão: {exc}")
@@ -382,14 +390,15 @@ def _render_selected_api(apis, *, maintenance=False):
             try:
                 store.delete_api(selected_id)
                 st.session_state["_monitor_check_notice"] = f"{api.get('name')}: API excluída do Monitor."
+                invalidate(st.session_state)
                 st.rerun()
             except Exception as exc:
                 st.error(f"Não foi possível excluir a API: {exc}")
 
 
 def render_monitor() -> None:
-    apis = store.list_apis(include_demo=False)
-    integrations = store.list_integrations()
+    apis = snapshot(st.session_state, "monitor_apis", lambda: store.list_apis(include_demo=False))
+    integrations = snapshot(st.session_state, "monitor_integrations", store.list_integrations)
     render_header("MONITOR DE APIs | SETTA", "Saúde das conexões", _monitor_pill(apis))
     if notice := st.session_state.pop("_monitor_check_notice", None):
         st.info(notice)
@@ -454,6 +463,7 @@ def render_monitor() -> None:
             with st.spinner("Verificando conexões..."):
                 monitor.run_all_checks()
             st.session_state["_monitor_check_notice"] = "Verificação manual concluída."
+            invalidate(st.session_state)
             st.rerun()
         render_api_registration()
         _render_selected_api(apis, maintenance=True)
@@ -851,6 +861,7 @@ def _render_mes_report_card(
             st.session_state["mes_manual_result"] = {
                 "kind": kind, "message": msg,
             }
+            invalidate(st.session_state)
             st.rerun()
         if st.session_state.get("_mes_pending_version"):
             _mes_await_derived()
@@ -943,8 +954,14 @@ def _render_api_view(sources):
     general = next((source for source in sources
                     if source.get("source_key") == "relatorio_geral"), None)
     if general:
-        with st.expander("RELATÓRIO GERAL · ATUALIZAÇÃO DIRETA", expanded=False):
-            _render_general_source_card(general, allow_reprocess=True)
+        expander = st.expander("RELATÓRIO GERAL · ATUALIZAÇÃO DIRETA", expanded=False,
+                               key="general_direct_open", on_change="rerun")
+        if expander.open:
+            with expander:
+                # Estado corrente obrigatório antes de permitir reprocessamento.
+                current = next((x for x in store.list_sources() if x.get("source_key") == "relatorio_geral"), None)
+                if current:
+                    _render_general_source_card(current, allow_reprocess=True)
 
 
 def _render_pre_notes_view(sources):
@@ -1015,6 +1032,7 @@ def _render_pre_notes_report(source, source_key):
                 except Exception as exc:
                     st.error(str(exc))
                     return
+            invalidate(st.session_state)
             st.rerun()
 
 
@@ -1203,6 +1221,7 @@ def _render_manual_feeding(sources, actor):
                 if skipped_names:
                     parts.append("Conferido, sem alteração: " + " · ".join(skipped_names))
                 st.session_state["_central_feed_receipt"] = " | ".join(parts)
+                invalidate(st.session_state)
                 st.rerun()
 
 
@@ -1289,6 +1308,7 @@ def _render_database_maintenance(sources):
                     + " • ".join(f"{name} — {error}" for name, error in failed)
                 )
             if ok and not failed:
+                invalidate(st.session_state)
                 st.rerun()
     else:
         st.caption("Nenhuma fonte pendente de normalização.")
@@ -1345,6 +1365,7 @@ def _render_database_maintenance(sources):
 
                 store.save_visual_config(**kwargs)
                 st.success("Identidade visual global atualizada.")
+                invalidate(st.session_state)
                 st.rerun()
             except Exception as exc:
                 st.error(f"Não foi possível salvar: {exc}")
@@ -1355,6 +1376,7 @@ def _render_database_maintenance(sources):
         key="reset_global_visual_config",
     ):
         store.reset_visual_config()
+        invalidate(st.session_state)
         st.rerun()
 
 
@@ -1418,26 +1440,25 @@ def _render_data_consultations(sources):
 
 def render_database() -> None:
     render_header("BANCO DE DADOS | SETTA", "Alimentação e situação das fontes", "CENTRAL DE DADOS")
-    sources = store.list_sources()
     view = st.segmented_control(
         "Seções do banco de dados", ["APIs", "PRÉ-NOTAS", "ENVIO MANUAL", "CONSULTAS", "MANUTENÇÃO"],
         default="APIs", required=True, key="monitor_db_section_v3",
         label_visibility="collapsed",
     )
     if view == "APIs":
-        _render_api_view(sources)
+        _render_api_view(snapshot(st.session_state, "sources", store.list_sources))
     elif view == "PRÉ-NOTAS":
-        _render_pre_notes_view(sources)
+        _render_pre_notes_view(snapshot(st.session_state, "sources", store.list_sources))
     elif view == "ENVIO MANUAL":
         actor = render_manual_authorization(
             st, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY,
         )
         if actor:
-            _render_manual_feeding(sources, actor)
+            _render_manual_feeding(store.list_sources(), actor)
     elif view == "CONSULTAS":
-        _render_data_consultations(sources)
+        _render_data_consultations(snapshot(st.session_state, "sources", store.list_sources))
     elif view == "MANUTENÇÃO":
-        _render_database_maintenance(sources)
+        _render_database_maintenance(store.list_sources())
 
 
 page = render_sidebar()
