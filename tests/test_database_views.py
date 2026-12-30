@@ -155,7 +155,7 @@ class DatabaseNavigationTests(unittest.TestCase):
             st=st, section_band=Mock(), _render_api_sources=queue,
             _render_general_source_card=render,
             source_card=Mock(), _source_labels=Mock(side_effect=lambda x: x),
-            _render_pre_notes_report=Mock(), render_xml_upload=Mock(),
+            _render_pre_notes_report=Mock(), render_fiscal_bundle=Mock(),
         )
         scope["_render_api_view"](data)
         queue.assert_called_once_with(data, source_keys={"relatorio_geral", "pmp", "mes_pre_notas"})
@@ -166,7 +166,7 @@ class DatabaseNavigationTests(unittest.TestCase):
         queue.assert_not_called()
         render.assert_not_called()
         scope["_render_pre_notes_report"].assert_called_once_with(data[0], "mes_pre_notas")
-        scope["render_xml_upload"].assert_called_once()
+        scope["render_fiscal_bundle"].assert_called_once_with(data)
 
     def test_queue_only_runs_for_clicked_source_and_receipts_stay_in_their_view(self):
         st = MagicMock()

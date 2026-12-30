@@ -18,7 +18,7 @@ Central operacional para monitoramento contínuo das APIs e centralização dos 
 As seções são independentes: o usuário escolhe apenas a área necessária.
 
 - **APIs:** solicitações públicas de Relatório Geral e PMP à fila do Sparks. A ação direta de reprocessar o Relatório Geral permanece no expansor de atualização direta.
-- **Pré-notas:** solicitação pública da fonte Pré-notas MES, data da última conferência e situação da base normalizada.
+- **Pré-notas:** alimentação do relatório MES em um card separado; carga única do STSUP01 do Protheus e XMLs fiscais no outro card, com horários individuais de conferência.
 - **Envio Manual:** acesso individual autorizado; preserva seleção de fontes, upload de arquivos compatíveis, validação, publicação, normalização e recibos. Cada operação de envio manual registra o responsável.
 - **Consultas:** pesquisa e cartões de Fontes e Bases derivadas, somente leitura. Nenhum botão de atualização ou manutenção.
 - **Manutenção:** operações já existentes de normalização e identidade visual, separadas das consultas.
@@ -302,4 +302,4 @@ e seus testes antes de publicar.
 ### Pré-notas (Controle de NFs)
 Banco de Dados → Pré-notas é o ponto de entrada livre para MES Pré-notas, NF/STSUP01 e XMLs NF-e/CT-e (inclusive ZIP). Cada carga é independente e usa o mesmo pipeline Central. Arquivos idênticos não criam versões; XMLs existentes não são substituídos. A biblioteca de XMLs continua privada para leitura, e as demais planilhas exigem autorização individual em Envio Manual. A aba APIs concentra as três solicitações públicas (Geral, PMP, MES Pré-notas) e o reprocessamento direto disponível do Geral.
 
-O formulário **Protheus · NF / STSUP01** também aceita a planilha XML SpreadsheetML exportada em computadores sem Excel. O Monitor converte para XLSX determinístico, valida o mesmo layout fiscal e utiliza o pipeline existente. Não confundir com XML NF-e/CT-e, que pertence ao terceiro formulário.
+O card **Protheus · STSUP01 e XMLs fiscais** aceita um lote único de seleção, inclusive ZIP. O conteúdo é conferido: a raiz Workbook SpreadsheetML vai para a rota STSUP01 (convertida em XLSX determinístico e validada pelo contrato fiscal); as raízes oficiais de NF-e/CT-e com chave fiscal válida vão exclusivamente para o acervo, com conferência incremental por chave e hash. Os formatos de planilhas STSUP01 já suportados continuam disponíveis, e um relatório MES deve ser enviado no card separado. Dois STSUP01 distintos bloqueiam apenas a publicação do relatório até revisão; documentos fiscais válidos ainda são processados. Arquivos repetidos na seleção, desconhecidos, inválidos ou inseguros constam no comprovante.
