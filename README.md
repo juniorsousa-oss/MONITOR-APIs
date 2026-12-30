@@ -300,4 +300,4 @@ mudar o modelo de origem, confira os leitores consumidores e atualize o contrato
 e seus testes antes de publicar.
 
 ### Pré-notas (Controle de NFs)
-Banco de Dados → Pré-notas é o ponto de entrada livre para MES Pré-notas, NF/STSUP01 e XMLs NF-e/CT-e (inclusive ZIP). Cada carga é independente e usa o mesmo pipeline Central. Arquivos idênticos não criam versões; XMLs existentes não são substituídos. A biblioteca de XMLs continua privada para leitura, e as demais planilhas exigem autorização individual em Envio Manual. O botão Solicitar MES da fila permanece como alternativa.
+Banco de Dados → Pré-notas é o ponto de entrada livre para MES Pré-notas, NF/STSUP01 e XMLs NF-e/CT-e (inclusive ZIP). Cada carga é independente e usa o mesmo pipeline Central. Arquivos idênticos não criam versões; XMLs existentes não são substituídos. A biblioteca de XMLs continua privada para leitura, e as demais planilhas exigem autorização individual em Envio Manual. A aba APIs concentra as três solicitações públicas (Geral, PMP, MES Pré-notas) e o reprocessamento direto disponível do Geral.

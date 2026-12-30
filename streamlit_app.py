@@ -938,7 +938,7 @@ def _render_general_source_card(source, *, allow_reprocess):
 
 def _render_api_view(sources):
     section_band("APIs", "Solicitar atualização de fontes", "")
-    _render_api_sources(sources, source_keys={"relatorio_geral", "pmp"})
+    _render_api_sources(sources, source_keys={"relatorio_geral", "pmp", "mes_pre_notas"})
     general = next((source for source in sources
                     if source.get("source_key") == "relatorio_geral"), None)
     if general:
@@ -949,7 +949,6 @@ def _render_api_view(sources):
 def _render_pre_notes_view(sources):
     section_band("PRÉ-NOTAS", "Alimentação do Controle de NFs", "")
     st.caption("Envios livres e independentes. As demais fontes permanecem protegidas no Envio Manual.")
-    _render_api_sources(sources, source_keys={"mes_pre_notas"})
     for source_key in ("mes_pre_notas", "nf"):
         source = next((item for item in sources if item.get("source_key") == source_key), None)
         if source is None:

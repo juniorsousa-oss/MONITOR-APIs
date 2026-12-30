@@ -53,8 +53,8 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertNotIn("text_input(", public_ui)
         self.assertNotIn("get_client(", public_ui)
         self.assertNotIn("SERVICE_ROLE", public_ui)
-        self.assertIn("source_keys={'relatorio_geral', 'pmp'}", funcs["_render_api_view"])
-        self.assertIn("source_keys={'mes_pre_notas'}", funcs["_render_pre_notes_view"])
+        self.assertIn("source_keys={'relatorio_geral', 'pmp', 'mes_pre_notas'}", funcs["_render_api_view"])
+        self.assertNotIn("_render_api_sources(", funcs["_render_pre_notes_view"])
         self.assertIn("_render_manual_feeding(sources, actor)", funcs["render_database"])
 
 
