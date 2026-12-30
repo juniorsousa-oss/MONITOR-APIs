@@ -233,8 +233,9 @@ class DatabaseNavigationTests(unittest.TestCase):
         queue.assert_not_called()
 
     def test_consultation_card_never_invokes_or_schedules_mes_action(self):
-        phases = [("PROCESSANDO", 1), ("ERRO_CONVERSOR", 1), ("CONCLUIDO", 2)]
-        for phase, treated_version in phases:
+        phases = [("PROCESSANDO", 2, 1), ("ERRO_CONVERSOR", 2, 1),
+                  ("CONCLUIDO", 2, 2), ("AGUARDANDO_FONTE", 0, 0)]
+        for phase, source_version, treated_version in phases:
             with self.subTest(phase=phase):
                 st = MagicMock()
                 st.session_state = {}
@@ -250,11 +251,21 @@ class DatabaseNavigationTests(unittest.TestCase):
                     })),
                     estado_relatorio_tratado=Mock(return_value=(phase, treated_version)),
                 )
-                scope["_render_mes_report_card"]({"version": 2}, {}, {}, allow_reprocess=False)
+                scope["_render_mes_report_card"]({"version": source_version}, {}, {}, allow_reprocess=False)
                 st.markdown.assert_called_once()
                 if phase == "CONCLUIDO":
                     st.warning.assert_not_called()
+                    st.error.assert_not_called()
                     st.caption.assert_called_once_with("Fonte e Relatório Geral Tratado sincronizados: v2.")
+                elif phase == "ERRO_CONVERSOR":
+                    st.warning.assert_not_called()
+                    st.error.assert_called_once()
+                    self.assertIn("Conversor MRP reportou erro", st.error.call_args.args[0])
+                    st.caption.assert_not_called()
+                elif phase == "AGUARDANDO_FONTE":
+                    st.warning.assert_not_called()
+                    st.error.assert_not_called()
+                    st.caption.assert_called_once_with("Aguardando a primeira carga do Relatório Geral.")
                 else:
                     st.warning.assert_called_once()
                     self.assertIn("Fonte v2 recebida, mas Tratado v1", st.warning.call_args.args[0])

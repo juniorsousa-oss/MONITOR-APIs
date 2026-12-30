@@ -14,11 +14,16 @@ Central operacional para monitoramento contínuo das APIs e centralização dos 
 - atualização visual automática do painel.
 
 ### Banco de Dados
-- fontes centrais compartilhadas;
-- upload de Excel, CSV, XML, TXT e JSON;
-- histórico das cargas;
-- quantidade de registros detectada para Excel/CSV;
-- armazenamento central em Supabase Storage quando configurado.
+
+As seções são independentes: o usuário escolhe apenas a área necessária.
+
+- **APIs:** solicitações públicas de Relatório Geral e PMP à fila do Sparks. A ação direta de reprocessar o Relatório Geral permanece no expansor de atualização direta.
+- **Pré-notas:** solicitação pública da fonte Pré-notas MES, data da última conferência e situação da base normalizada.
+- **Envio Manual:** acesso individual autorizado; preserva seleção de fontes, upload de arquivos compatíveis, validação, publicação, normalização e recibos. Cada operação de envio manual registra o responsável.
+- **Consultas:** pesquisa e cartões de Fontes e Bases derivadas, somente leitura. Nenhum botão de atualização ou manutenção.
+- **Manutenção:** operações já existentes de normalização e identidade visual, separadas das consultas.
+
+As fontes e o histórico continuam centralizados; a quantidade de registros detectada e o armazenamento Supabase permanecem disponíveis conforme a integração.
 
 ## Arquitetura 24/7
 
@@ -231,7 +236,7 @@ validação de estrutura, volume e exceções. O mesmo `source_key` da Central
 
 - **Rotina das 06h (Brasília):** primeiro são enviadas as fontes manuais;
   em seguida a rotina aciona o **REPROCESSAR AGORA** em Banco de Dados →
-  Relatório Geral · API MES. A confirmação usa o recibo normalizado da fonte.
+  APIs → Relatório Geral · atualização direta. A confirmação usa o recibo normalizado da fonte.
 - **Recuperação:** GitHub Actions (`.github/workflows/mes-generalreport-daily.yml`)
   a partir das 07h20, somente se não houver recibo normalizado do dia desde
   as 06h. Se já houve conferência, inclusive sem alteração de conteúdo,
@@ -281,7 +286,7 @@ o código protege a versão atual.
 
 ### Validação de planilhas antes da carga
 
-Em **Banco de Dados → Alimentação → Envio Manual**, a Central compara o arquivo
+Em **Banco de Dados → Envio Manual**, após a autorização individual, a Central compara o arquivo
 ao contrato da fonte ao selecioná-lo. O contrato identifica a aba e o cabeçalho,
 confere posição quando o leitor usa colunas fixas, rejeita colunas obrigatórias
 ausentes ou ambíguas e verifica datas e quantidades nos campos tipados. A Central

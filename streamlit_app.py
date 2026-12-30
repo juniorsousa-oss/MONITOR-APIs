@@ -753,7 +753,14 @@ def _render_mes_report_card(
             st.session_state["_mes_pending_version"] = max(
                 int(st.session_state.get("_mes_pending_version") or 0), version
             )
-        if phase != "CONCLUIDO":
+        if phase == "ERRO_CONVERSOR":
+            st.error(
+                f"Fonte v{version} recebida, mas o Conversor MRP reportou erro "
+                f"na base tratada (v{treated_ver}). Repetir a consulta MES não corrige a falha."
+            )
+        elif phase == "AGUARDANDO_FONTE":
+            st.caption("Aguardando a primeira carga do Relatório Geral.")
+        elif phase != "CONCLUIDO":
             st.warning(
                 f"Fonte v{version} recebida, mas Tratado v{treated_ver} "
                 "ainda não está sincronizado. Aguarde o Conversor MRP."
