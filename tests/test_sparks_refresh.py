@@ -56,7 +56,7 @@ class SparksRefreshTests(unittest.TestCase):
         self.assertNotIn("SERVICE_ROLE", public_ui)
         self.assertIn("source_keys={'relatorio_geral', 'pmp', 'mes_pre_notas'}", funcs["_render_api_view"])
         self.assertNotIn("_render_api_sources(", funcs["_render_pre_notes_view"])
-        self.assertIn("_render_manual_feeding(sources, actor)", funcs["render_database"])
+        self.assertIn("_render_manual_feeding(store.list_sources(), actor)", funcs["render_database"])
 
 
 

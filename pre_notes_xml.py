@@ -13,6 +13,7 @@ import pandas as pd
 import requests
 import streamlit as st
 import data_store as store
+from view_cache import snapshot, invalidate
 from fiscal_bundle import classify_bundle, fiscal_key
 
 MAX_XML=4*1024*1024
@@ -318,7 +319,7 @@ def render_fiscal_bundle(sources):
         if source and source.get("version") and not source.get("normalized_available"):
             info.warning("STSUP01: normalização pendente.")
         try:
-            checked = store.format_dt(_last_xml_check())
+            checked = store.format_dt(snapshot(st.session_state, "xml_check", _last_xml_check))
         except Exception:
             checked = "Indisponível"
         info.caption(f"Acervo XML · NF-e e CT-e: {checked}")
@@ -337,5 +338,6 @@ def render_fiscal_bundle(sources):
                 st.session_state["pre_notes_bundle_report"] = _publish_bundle(
                     uploads, sources,
                 )
+                invalidate(st.session_state)
                 st.rerun()
         _render_bundle_receipt(st.session_state.get("pre_notes_bundle_report"))

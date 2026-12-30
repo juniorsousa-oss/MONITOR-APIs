@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, MagicMock
 
 import sparks_refresh
+from view_cache import snapshot, invalidate
 
 ROOT = Path(__file__).resolve().parents[1]
 TREE = ast.parse((ROOT / "streamlit_app.py").read_text(encoding="utf-8"))
@@ -18,7 +19,7 @@ FUNCS = {node.name: node for node in TREE.body if isinstance(node, ast.FunctionD
 
 def load_functions(names, **variables):
     """Executa as funções reais sem montar o Streamlit ou chamar APIs reais."""
-    scope = dict(variables)
+    scope = {"snapshot": snapshot, "invalidate": invalidate, **variables}
     nodes = [FUNCS[name] for name in names]
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(ROOT / "streamlit_app.py"), "exec"), scope)
     return scope
@@ -42,7 +43,7 @@ class DatabaseNavigationTests(unittest.TestCase):
         for view, expected in routes.items():
             with self.subTest(view=view):
                 renderers = {name: Mock() for name in routes.values()}
-                st = SimpleNamespace(segmented_control=Mock(return_value=view))
+                st = SimpleNamespace(segmented_control=Mock(return_value=view), session_state={})
                 actor = Mock()
                 gate = Mock(return_value=actor)
                 scope = load_functions(
@@ -154,12 +155,19 @@ class DatabaseNavigationTests(unittest.TestCase):
             ["_render_api_view", "_render_pre_notes_view"],
             st=st, section_band=Mock(), _render_api_sources=queue,
             _render_general_source_card=render,
+            store=SimpleNamespace(list_sources=Mock(return_value=data)),
             source_card=Mock(), _source_labels=Mock(side_effect=lambda x: x),
             _render_pre_notes_report=Mock(), render_fiscal_bundle=Mock(),
         )
+        st.expander.return_value.open = False
         scope["_render_api_view"](data)
         queue.assert_called_once_with(data, source_keys={"relatorio_geral", "pmp", "mes_pre_notas"})
+        render.assert_not_called()
+        scope["store"].list_sources.assert_not_called()
+        st.expander.return_value.open = True
+        scope["_render_api_view"](data)
         render.assert_called_once_with(data[1], allow_reprocess=True)
+        scope["store"].list_sources.assert_called_once()
         queue.reset_mock()
         render.reset_mock()
         scope["_render_pre_notes_view"](data)

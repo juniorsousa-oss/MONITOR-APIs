@@ -15,19 +15,19 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile Python
-        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py sparks_refresh.py monitor_manual_auth.py pre_notes_xml.py stsup01_xml.py fiscal_bundle.py
+        run: python -m py_compile streamlit_app.py data_store.py monitor_logic.py monitor_worker.py ui.py mes_refresh_flow.py sparks_refresh.py monitor_manual_auth.py pre_notes_xml.py stsup01_xml.py fiscal_bundle.py view_cache.py
       - name: Testar sincronização manual e retomada agendada sem credenciais
-        run: python -m unittest discover -s tests -p 'test_mes_refresh_flow.py' -v
+        run: python tests/run_offline_suite.py -p 'test_mes_refresh_flow.py'
       - name: Testar fila protegida de solicitações ao Sparks
-        run: python -m unittest discover -s tests -p 'test_sparks_refresh.py' -v
+        run: python tests/run_offline_suite.py -p 'test_sparks_refresh.py'
       - name: Testar autorização de envios manuais
-        run: python -m unittest discover -s tests -p 'test_monitor_manual_auth.py' -v
+        run: python tests/run_offline_suite.py -p 'test_monitor_manual_auth.py'
       - name: Testar isolamento das abas do Banco de Dados
-        run: python -m unittest discover -s tests -p 'test_database_views.py' -v
+        run: python tests/run_offline_suite.py -p 'test_database_views.py'
       - name: Instalar dependências e testar cargas fiscais
         run: |
           pip install -r requirements.txt
-          python -m unittest discover -s tests -v
+          python tests/run_offline_suite.py
       - name: Validate UI contract
         run: |
           python - <<'PY'
