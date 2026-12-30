@@ -130,10 +130,10 @@ class SourceContractTest(TestCase):
         feed = next(node for node in tree.body if getattr(node, "name", None) == "_render_manual_feeding")
         ui = MagicMock()
         ui.session_state = {}
-        ui.multiselect.return_value = ["ANALÍTICO · ERP", "NF · ERP"]
+        ui.multiselect.return_value = ["ANALÍTICO · ERP", "PC · ERP"]
         test_files = [
             report("analitico", edit={"H": "VALOR EM ESTOQUE", "K": "SALDO EM ESTOQUE"}),
-            report("nf"),
+            report("pc"),
         ]
         ui.file_uploader.side_effect = [
             SimpleNamespace(name=f"{i}.xlsx", getvalue=lambda raw=raw: raw)
@@ -147,7 +147,7 @@ class SourceContractTest(TestCase):
         with patch.object(store, "central_api_call") as call:
             scope["_render_manual_feeding"]([
                 dict(source_key="analitico", name="ANALÍTICO", source_system="ERP"),
-                dict(source_key="nf", name="NF", source_system="ERP"),
+                dict(source_key="pc", name="PC", source_system="ERP"),
             ], actor)
         actor.mutate.assert_not_called()
         self.assertTrue(ui.button.call_args.kwargs["disabled"])
