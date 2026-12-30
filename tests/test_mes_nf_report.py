@@ -75,7 +75,11 @@ class RawMesTests(TestCase):
         def pre(*args):
             events.append(("pre",args[0]))
             return original_save(*args)
-        with patch.object(data_store,"list_sources",return_value=[{"source_key":"mes_pre_notas","content_sha256":"old","version":2}]), patch.object(data_store,"save_report",return_value={"version":3}) as save:
+        with patch.object(data_store,"list_sources",return_value=[{"source_key":"mes_pre_notas","content_sha256":"old","version":2}]), \
+             patch.object(data_store,"_save_validated_report",return_value={"version":3},create=True) as save, \
+             patch.object(data_store,"save_report",return_value={"version":3}), \
+             patch.object(data_store,"central_api_call",side_effect=AssertionError("Rede real proibida em teste")), \
+             patch.object(data_store,"central_client",side_effect=AssertionError("Storage real proibido em teste")):
             receipt=publish_mes_nf_report(prepared,publish_pre_notes=pre,publish_launched=launched)
         self.assertTrue(receipt["published"])
         self.assertEqual([x[0] for x in events],["launched","pre"])
