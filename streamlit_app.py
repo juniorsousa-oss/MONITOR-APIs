@@ -947,8 +947,6 @@ def _render_api_view(sources):
 
 
 def _render_pre_notes_view(sources):
-    section_band("PRÉ-NOTAS", "Alimentação do Controle de NFs", "")
-    st.caption("Envios livres e independentes. As demais fontes permanecem protegidas no Envio Manual.")
     for source_key in ("mes_pre_notas", "nf"):
         source = next((item for item in sources if item.get("source_key") == source_key), None)
         if source is None:
@@ -965,21 +963,19 @@ def _render_pre_notes_report(source, source_key):
         raise ValueError("Fonte não permitida na aba Pré-notas.")
     label = "MES · Pré-notas" if source_key == "mes_pre_notas" else "Protheus · NF / STSUP01"
     with st.container(border=True):
-        st.markdown(f"#### {label}")
-        st.caption(f"Última conferência: {store.format_dt(source.get('last_received_at') or source.get('last_update_at'))} · v{source.get('version') or 0}")
+        info, upload_col = st.columns([1, 2], vertical_alignment="center")
+        info.markdown(f"#### {label}")
+        info.caption(f"Última conferência: {store.format_dt(source.get('last_received_at') or source.get('last_update_at'))}")
         if source.get("version") and not source.get("normalized_available"):
-            st.warning("Arquivo recebido; formato técnico pendente.")
-        if source_key == "mes_pre_notas":
-            st.caption("Exporte Conferência de nota fiscal, sem filtro de data, somente status Pré-nota lançada.")
-        else:
-            st.caption("Use o relatório fiscal STSUP01 completo no padrão do Protheus.")
+            info.warning("Normalização pendente.")
         if receipt := st.session_state.get(f"pre_notes_receipt_{source_key}"):
             st.success(receipt)
-        with st.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
+        with upload_col.form(f"pre_notes_form_{source_key}", clear_on_submit=True):
             uploaded = st.file_uploader(
                 f"ARQUIVO — {label}",
                 type=["xlsx"] if source_key == "mes_pre_notas" else ["xlsx", "xls", "xlsm", "xltx", "csv"],
                 key=f"pre_notes_file_{source_key}",
+                label_visibility="collapsed",
             )
             submit = st.form_submit_button(f"ATUALIZAR {label}", type="primary", use_container_width=True)
         if submit:

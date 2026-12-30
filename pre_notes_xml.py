@@ -21,7 +21,7 @@ MAX_TOTAL_EXPANDED=200*1024*1024
 MAX_FILES=1500
 
 def _call(action, payload, timeout=70):
-    if action != "monitor_check_existing":
+    if action not in {"monitor_check_existing", "monitor_status"}:
         raise ValueError("Ação fiscal não permitida.")
     key=store.CENTRAL_SUPABASE_ANON_KEY
     response=requests.post(
@@ -207,11 +207,6 @@ def _make_report(uploaded:list):
             return pd.DataFrame(records,columns=["ARQUIVO","RESULTADO","INFORMAÇÃO"])
     records.extend(checked)
 
-    st.caption(
-        f"CONFERÊNCIA PRÉVIA · {len(files)} arquivos únicos · "
-        f"{len(checked)} já existentes/conflitantes · "
-        f"{len(to_upload)} para envio"
-    )
     if not to_upload:
         return pd.DataFrame(records,columns=["ARQUIVO","RESULTADO","INFORMAÇÃO"])
 
@@ -242,24 +237,42 @@ def _make_report(uploaded:list):
     return pd.DataFrame(records,columns=["ARQUIVO","RESULTADO","INFORMAÇÃO"])
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def _last_xml_check():
+    return _call("monitor_status", {}, timeout=10).get("last_checked_at")
+
+
 def render_xml_upload():
-    st.markdown("#### XMLs · NF-e e CT-e")
-    st.caption("Envie XMLs individuais ou ZIPs. Somente documentos novos são incluídos; conteúdo diferente para a mesma chave exige revisão.")
-    with st.form("pre_notes_xml_form", clear_on_submit=True):
+    info, upload_col = st.columns([1, 2], vertical_alignment="center")
+    info.markdown("#### XMLs · NF-e e CT-e")
+    try:
+        checked = store.format_dt(_last_xml_check())
+    except Exception:
+        checked = "Indisponível"
+    info.caption(f"Última conferência: {checked}")
+    with upload_col.form("pre_notes_xml_form", clear_on_submit=True):
         uploads=st.file_uploader("XMLs NF-e / CT-e ou ZIP",type=["xml","zip"],
-                                 accept_multiple_files=True,key="pre_notes_xml_files")
+                                 accept_multiple_files=True,key="pre_notes_xml_files",label_visibility="collapsed")
         submitted=st.form_submit_button("IMPORTAR XMLs",type="primary",use_container_width=True)
     if submitted:
         if not uploads:
             st.warning("Selecione ao menos um XML ou ZIP.")
         else:
             st.session_state["pre_notes_xml_report"]=_make_report(uploads)
+            _last_xml_check.clear()
+            st.rerun()
     report=st.session_state.get("pre_notes_xml_report")
     if isinstance(report,pd.DataFrame) and not report.empty:
         counts=report["RESULTADO"].value_counts().to_dict()
-        cols=st.columns(5)
-        for col,(key,title) in zip(cols,[("INCLUIDO","INCLUÍDOS"),("DUPLICADO","JÁ EXISTEM"),("CONFLITO","CONFLITOS"),("INVÁLIDO","INVÁLIDOS"),("ERRO","FALHAS")]):
-            col.metric(title,int(counts.get(key,0)))
-        st.dataframe(report,hide_index=True,use_container_width=True,height=min(500,95+35*len(report)))
-        st.download_button("EXPORTAR COMPROVANTE",report.to_csv(index=False,sep=";").encode("utf-8-sig"),
-                           "biblioteca_xml_importacao.csv","text/csv",key="pre_notes_xml_receipt")
+        summary = " · ".join(f"{int(counts.get(key,0))} {label}" for key,label in [
+            ("INCLUIDO","incluídos"),("DUPLICADO","já existentes"),("CONFLITO","conflitos"),
+            ("INVÁLIDO","inválidos"),("ERRO","falhas")
+        ])
+        if any(counts.get(key,0) for key in ("CONFLITO","INVÁLIDO","ERRO")):
+            st.warning(summary)
+        else:
+            st.success(summary)
+        with st.expander("Resultado do último envio", expanded=False):
+            st.dataframe(report,hide_index=True,use_container_width=True,height=min(500,95+35*len(report)))
+            st.download_button("EXPORTAR COMPROVANTE",report.to_csv(index=False,sep=";").encode("utf-8-sig"),
+                               "biblioteca_xml_importacao.csv","text/csv",key="pre_notes_xml_receipt")

@@ -50,6 +50,14 @@ class FiscalReportTests(unittest.TestCase):
         self.assertEqual(st.multiselect.call_args.args[1],["pc · ERP"])
 
 class XmlUploadTests(unittest.TestCase):
+    def test_last_check_status_is_read_only_and_formats_date(self):
+        with patch.object(lib,"_call",return_value={"last_checked_at":"2026-12-30T13:15:00Z"}) as call:
+            lib._last_xml_check.clear()
+            self.assertEqual(lib._last_xml_check(),"2026-12-30T13:15:00Z")
+            call.assert_called_once_with("monitor_status",{},timeout=10)
+            self.assertEqual(store.format_dt("2026-12-30T13:15:00Z"),"30/12/2026 10:15:00")
+            lib._last_xml_check.clear()
+
     def test_incremental_and_conflict(self):
         k=lambda n: "0"*20+"55"+str(n).zfill(22)
         xml=lambda key,marker: f'<NFe><infNFe Id="NFe{key}">{marker}</infNFe></NFe>'.encode()
