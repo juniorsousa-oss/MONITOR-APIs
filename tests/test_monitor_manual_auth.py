@@ -120,6 +120,26 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(send.call_args.args[3], {"p_login":"other@setta.test", "p_active":True, "p_token":TOKEN})
         self.assertEqual(send.call_count, 1)
 
+    def test_rotation_server_success_revokes_local_token(self):
+        send = Mock(return_value=True)
+        actor = self.actor(send)
+        actor.rotate_password("current", "new-test-password-321")
+        send.assert_called_once_with("https://test.supabase.co", "anon", "/rest/v1/rpc/monitor_manual_rotate_password",
+            {"p_current_password":"current", "p_new_password":"new-test-password-321", "p_token":TOKEN})
+        self.assertEqual(actor._token, "")
+        self.assertNotIn("new-test-password-321", str(vars(actor)))
+
+    def test_rotation_failures_never_claim_success(self):
+        send = Mock(return_value=False)
+        actor = self.actor(send)
+        for new in ("short", "é" * 37, "same-same-same-same"):
+            with self.assertRaises(auth.ManualAuthorizationError):
+                actor.rotate_password("same-same-same-same", new)
+        send.assert_not_called()
+        with self.assertRaises(auth.ManualAuthorizationError):
+            actor.rotate_password("current", "new-test-password-321")
+        self.assertEqual(actor._token, TOKEN)
+
     def test_no_unknown_actions(self):
         send, write = Mock(), Mock()
         with self.assertRaises(auth.ManualAuthorizationError):

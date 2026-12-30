@@ -168,6 +168,17 @@ class ManualAuthorizer:
         self._finish(event_id, True, _result_version(result))
         return result
 
+    def rotate_password(self, current_password, new_password):
+        # The server verifies ownership and the current password in both linked
+        # accounts, updates both hashes atomically, and revokes prior sessions.
+        if not current_password or not isinstance(new_password, str) or len(new_password) < 14 or len(new_password.encode("utf-8")) > 72 or new_password == current_password:
+            raise ManualAuthorizationError("Escolha uma senha nova com pelo menos 14 caracteres e até 72 bytes.")
+        if self._rpc("monitor_manual_rotate_password", {
+            "p_current_password": current_password, "p_new_password": new_password,
+        }) is not True:
+            raise ManualAuthorizationError("Não foi possível alterar a senha.")
+        self._token = ""
+
     def manage(self, login, active):
         # SQL requires the current active owner role and resolves only the
         # exact existing account. No public user enumeration or signup.
@@ -204,6 +215,8 @@ def render_manual_authorization(st, base_url, anon_key):
     def remember_warning(warning):
         st.session_state[WARNING_KEY] = (st.session_state.get(WARNING_KEY, []) + [warning])[-5:]
 
+    if st.session_state.pop("_monitor_password_changed", False):
+        st.success("Senha atualizada no OperaHub e no Monitor. Entre com a nova senha.")
     token = st.session_state.get(TOKEN_KEY)
     actor = None
     if isinstance(token, str) and token:
@@ -247,6 +260,27 @@ def render_manual_authorization(st, base_url, anon_key):
         st.warning(warning)
 
     if identity["role"] == "owner":
+        with st.expander("Alterar minha senha"):
+            st.caption("A nova senha será usada no OperaHub e no Envio Manual. Sessões anteriores serão encerradas.")
+            with st.form("monitor_password_rotation", clear_on_submit=True):
+                current = st.text_input("Senha atual", type="password", autocomplete="current-password")
+                new = st.text_input("Nova senha (mínimo de 14 caracteres)", type="password", autocomplete="new-password")
+                repeat = st.text_input("Confirme a nova senha", type="password", autocomplete="new-password")
+                change = st.form_submit_button("Alterar senha", type="primary")
+            if change:
+                try:
+                    if new != repeat:
+                        st.error("As novas senhas não coincidem.")
+                    else:
+                        actor.rotate_password(current, new)
+                        _clear_manual_state(st.session_state)
+                        st.session_state["_monitor_password_changed"] = True
+                        st.rerun()
+                        return None
+                except ManualAuthorizationError:
+                    st.error("Não foi possível confirmar a troca. Confira a senha atual e os requisitos da nova. Se a sessão expirou, entre novamente.")
+                finally:
+                    current = new = repeat = ""
         with st.expander("Gerenciar autorizados"):
             try:
                 rows = actor.list_authorized()
