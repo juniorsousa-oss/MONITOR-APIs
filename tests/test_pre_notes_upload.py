@@ -34,6 +34,28 @@ class FiscalReportTests(unittest.TestCase):
                 backfill.assert_called_once_with(key)
                 self.assertEqual(save.call_count,1)
 
+    def test_partial_stsup01_cannot_overwrite_previous_full_report(self):
+        current = {"source_key": "nf", "version": 121, "rows_count": 12133,
+                   "content_sha256": "previous", "normalized_available": True}
+        with patch.object(store, "build_normalized_source", return_value=(b"pack", 4)), \
+             patch.object(store, "list_sources", return_value=[current]), \
+             patch.object(store, "_save_validated_report") as save, \
+             patch.object(store, "touch_source") as touch:
+            with self.assertRaisesRegex(ValueError, "possivelmente incompleto.*4.*12133"):
+                store.save_public_nf_report("nf", "STSUP01.xlsx", b"partial")
+            save.assert_not_called()
+            touch.assert_not_called()
+
+    def test_stsup01_complete_and_small_pre_notes_remain_supported(self):
+        for key, count in (("nf", 12100), ("mes_pre_notas", 23)):
+            current = {"source_key": key, "version": 121, "rows_count": 12133,
+                       "content_sha256": "previous", "normalized_available": True}
+            with patch.object(store, "build_normalized_source", return_value=(b"pack", count)), \
+                 patch.object(store, "list_sources", return_value=[current]), \
+                 patch.object(store, "_save_validated_report", return_value={"version": 122}) as save:
+                self.assertIn("v122", store.save_public_nf_report(key, "report.xlsx", b"valid"))
+                save.assert_called_once()
+
     def test_invalid_report_does_not_publish_or_touch(self):
         with patch.object(store,"build_normalized_source",side_effect=ValueError("layout")), patch.object(store,"list_sources") as sources, patch.object(store,"_save_validated_report") as save:
             with self.assertRaisesRegex(ValueError,"layout"): store.save_public_nf_report("nf","a.xlsx",b"raw")
