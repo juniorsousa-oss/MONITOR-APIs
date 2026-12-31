@@ -4,6 +4,8 @@ from types import SimpleNamespace
 import hashlib
 import io
 import zipfile
+import gzip
+import json
 import data_store as store
 import pre_notes_xml as lib
 from test_database_views import load_functions
@@ -52,9 +54,32 @@ class FiscalReportTests(unittest.TestCase):
                        "content_sha256": "previous", "normalized_available": True}
             with patch.object(store, "build_normalized_source", return_value=(b"pack", count)), \
                  patch.object(store, "list_sources", return_value=[current]), \
+                 patch.object(store, "_nf_has_sen_scope", return_value=True), \
                  patch.object(store, "_save_validated_report", return_value={"version": 122}) as save:
                 self.assertIn("v122", store.save_public_nf_report(key, "report.xlsx", b"valid"))
                 save.assert_called_once()
+
+    def test_stsup01_wrong_company_rejected_even_with_similar_volume(self):
+        def matrix(cr):
+            row = [None] * 32
+            row[3], row[6] = "001234", cr
+            return gzip.compress(json.dumps({"sheets": [{"rows": [[], [], row]}]}).encode())
+        self.assertTrue(store._nf_has_sen_scope(matrix("600307")))
+        self.assertFalse(store._nf_has_sen_scope(matrix("50260017E")))
+        current = {"source_key": "nf", "version": 124, "rows_count": 12133,
+                   "content_sha256": "previous", "normalized_available": True}
+        with patch.object(store, "build_normalized_source", return_value=(matrix("50260017E"), 12130)), \
+             patch.object(store, "list_sources", return_value=[current]), \
+             patch.object(store, "_save_validated_report") as save:
+            with self.assertRaisesRegex(ValueError, "sem registros do centro de custo 600307"):
+                store.save_public_nf_report("nf", "STSUP01.xlsx", b"other-company")
+            save.assert_not_called()
+        with patch.object(store, "build_normalized_source", return_value=(matrix("50260017E"), 6374)), \
+             patch.object(store, "list_sources", return_value=[current]), \
+             patch.object(store, "_save_validated_report") as save:
+            with self.assertRaisesRegex(ValueError, "possivelmente incompleto"):
+                store.save_public_nf_report("nf", "STSUP01.xlsx", b"other-company")
+            save.assert_not_called()
 
     def test_invalid_report_does_not_publish_or_touch(self):
         with patch.object(store,"build_normalized_source",side_effect=ValueError("layout")), patch.object(store,"list_sources") as sources, patch.object(store,"_save_validated_report") as save:
