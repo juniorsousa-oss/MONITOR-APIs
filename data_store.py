@@ -2308,6 +2308,19 @@ def _save_validated_report(
     ) from normalized_error
 
 
+def _nf_has_sen_scope(normalized: bytes) -> bool:
+    """Marcador de escopo do relatório integral; CR na coluna G validada."""
+    payload = json.loads(gzip.decompress(normalized))
+    sheets = payload.get("sheets") or []
+    if not sheets:
+        return False
+    return any(
+        len(row) > 6 and str(row[6] or "").strip() == "600307"
+        and str(row[3] or "").strip()
+        for row in (sheets[0].get("rows") or [])[2:]
+    )
+
+
 _PUBLIC_NF_LOCKS = {key: Lock() for key in ("mes_pre_notas", "nf")}
 
 def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
@@ -2344,13 +2357,24 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
         # com filtros indevidos. Não permita substituir o histórico por esse
         # recorte; vale tanto na aba pública quanto no envio manual.
         previous_count = int(current.get("rows_count") or 0)
-        if source_key == "nf" and previous_count >= 100 and count * 2 < previous_count:
-            raise ValueError(
-                f"STSUP01 possivelmente incompleto: {count} linhas recebidas, "
-                f"contra {previous_count} da base atual. "
-                "Gere o relatório integral com os parâmetros aprovados. "
-                "A base anterior foi preservada."
-            )
+        if source_key == "nf" and previous_count >= 100:
+            if count * 4 < previous_count * 3:
+                raise ValueError(
+                    f"STSUP01 possivelmente incompleto: {count} linhas recebidas, "
+                    f"contra {previous_count} da base atual. "
+                    "Gere o relatório integral com os parâmetros aprovados. "
+                    "A base anterior foi preservada."
+                )
+            # O relatório compartilhado é da Setta Energy/SEN. Um STSUP01
+            # exportado em outra empresa pode ter layout e período válidos,
+            # mas dados inteiramente diferentes. O CR principal 600307 é
+            # referência de escopo da carga integral de compras do SEN.
+            if not _nf_has_sen_scope(normalized):
+                raise ValueError(
+                    "STSUP01 sem registros do centro de custo 600307. "
+                    "Confira a empresa/filial Setta Energy / SEN e os filtros. "
+                    "A base anterior foi preservada."
+                )
         result = _save_validated_report(
             source_key, file_name, raw, normalized, count, rows_count=count,
             origin="MONITOR PRE-NOTAS", max_attempts=3,
