@@ -36,6 +36,7 @@ import monitor_logic as monitor
 import sparks_refresh
 from pre_notes_xml import render_fiscal_bundle
 from mes_nf_report import publish_manual_mes_upload
+from manual_fiscal_upload import preview_manual_fiscal, publish_manual_fiscal
 from monitor_manual_auth import render_manual_authorization
 from report_layout import PLANNING_EXTENSIONS, PLANNING_SHEETS
 from mes_refresh_flow import ManualRefreshGuard, estado_relatorio_tratado
@@ -1044,7 +1045,7 @@ def _render_manual_feeding(sources, actor):
     section_band("ENVIO MANUAL", "Atualizar fontes", "")
     source_map = {
         f"{item['name']} · {item['source_system']}": item
-        for item in sources if item.get("source_key") not in {"movimentacao", "mes_pre_notas", "nf"}
+        for item in sources if item.get("source_key") != "movimentacao"
     }
     if receipt := st.session_state.pop("_central_feed_receipt", None):
         st.success(receipt)
@@ -1070,7 +1071,9 @@ def _render_manual_feeding(sources, actor):
         )
         uploaded = st.file_uploader(
             f"ARQUIVO — {source['name']}",
-            type=(["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
+            type=(["xlsx"] if source_key == "mes_pre_notas" else
+                  ["xlsx", "xls", "xlsm", "xltx", "csv", "xml"] if source_key == "nf" else
+                  ["xlsx", "xltx"] if source_key in store.CLOSING_MOVEMENT_KEYS else
                   list(PLANNING_EXTENSIONS) if source_key in PLANNING_SHEETS else
                   ["xlsx", "xls", "xlsm", "xltx", "csv"]),
             accept_multiple_files=False,
@@ -1084,9 +1087,12 @@ def _render_manual_feeding(sources, actor):
             if not prior or prior[0] != stamp:
                 with st.spinner(f"Validando a planilha de {source['name']}..."):
                     try:
-                        _, count = store.build_normalized_source(
-                            source_key, uploaded.name, raw, strict_layout=True, validate_only=True,
-                        )
+                        if source_key in {"mes_pre_notas", "nf"}:
+                            count = preview_manual_fiscal(source_key, uploaded.name, raw)
+                        else:
+                            _, count = store.build_normalized_source(
+                                source_key, uploaded.name, raw, strict_layout=True, validate_only=True,
+                            )
                         prior = (stamp, count, "")
                     except ValueError as exc:
                         prior = (stamp, 0, str(exc))
@@ -1132,6 +1138,7 @@ def _render_manual_feeding(sources, actor):
             updated_names = []
             skipped_names = []
             failed_sources = []
+            fiscal_receipts = []
 
             done_hashes = st.session_state.setdefault(
                 "_central_batch_done_hashes", {}
@@ -1141,6 +1148,32 @@ def _render_manual_feeding(sources, actor):
                 item = uploads[source["source_key"]]
                 source_key = source["source_key"]
                 fingerprint = hashlib.sha256(item["raw"]).hexdigest()
+
+                # Fiscal uses its own guarded, idempotent pipeline. In particular,
+                # mixed MES must be split and checked for historical continuity
+                # BEFORE writing the pre-notes; the official integral is untouched.
+                if source_key in {"mes_pre_notas", "nf"}:
+                    if done_hashes.get(source_key) == fingerprint:
+                        skipped_names.append(source["name"])
+                        progress.progress(index / total, text=f"{source['name']} já concluída neste lote.")
+                        continue
+                    progress.progress((index - 1) / total, text=f"Atualizando {source['name']} ({index}/{total})…")
+                    try:
+                        result = actor.mutate(
+                            "save", source_key, publish_manual_fiscal, source_key,
+                            item["file"].name, item["raw"],
+                        )
+                        if result.get("receipt"):
+                            info = str(result["receipt"])
+                            if result.get("status") == "PUBLICADO_PRE_NOTAS_LEGADO":
+                                info += " Apenas pré-notas; a conferência integral permanece separada."
+                            fiscal_receipts.append(f"{source['name']}: {info}")
+                        updated_names.append(source["name"])
+                        done_hashes[source_key] = fingerprint
+                    except Exception as exc:
+                        failed_sources.append((source["name"], str(exc)))
+                    progress.progress(index / total, text=f"Fonte {index}/{total} processada: {source['name']}.")
+                    continue
 
                 persisted_hash = str(source.get("content_sha256") or "").strip()
                 normalized_current = bool(source.get("normalized_available"))
@@ -1204,6 +1237,8 @@ def _render_manual_feeding(sources, actor):
                         f"{len(completed)} fonte(s) concluída(s) neste lote: "
                         + " • ".join(completed)
                     )
+                for receipt in fiscal_receipts:
+                    st.caption(receipt)
                 st.error(
                     "Não foi possível concluir: "
                     + " • ".join(
@@ -1219,7 +1254,7 @@ def _render_manual_feeding(sources, actor):
                     parts.append("Atualizado: " + " · ".join(updated_names))
                 if skipped_names:
                     parts.append("Conferido, sem alteração: " + " · ".join(skipped_names))
-                st.session_state["_central_feed_receipt"] = " | ".join(parts)
+                st.session_state["_central_feed_receipt"] = " | ".join(parts + fiscal_receipts)
                 invalidate(st.session_state)
                 st.rerun()
 

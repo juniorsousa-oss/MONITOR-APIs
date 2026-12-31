@@ -113,10 +113,13 @@ class DatabaseNavigationTests(unittest.TestCase):
                 if call == "actor.mutate":
                     self.assertIsInstance(node.args[0], ast.Constant)
                     func = ast.unparse(node.args[2])
-                    self.assertIn(func.removeprefix("store."), mutations)
-                    self.assertEqual(node.args[0].value, mutations[func.removeprefix("store.")])
+                    permitted = {**mutations, "publish_manual_fiscal": "save"}
+                    self.assertIn(func.removeprefix("store."), permitted)
+                    self.assertEqual(node.args[0].value, permitted[func.removeprefix("store.")])
                     writes.append(node.args[0].value)
-        self.assertCountEqual(writes, mutations.values())
+        self.assertCountEqual(writes, [*mutations.values(), "save"])
+        self.assertNotIn("save_public_nf_report(", ast.unparse(manual))
+        self.assertNotIn("publish_manual_mes_upload(", ast.unparse(manual))
 
     def test_manual_upload_uses_actor_for_each_real_branch_and_preserves_payload(self):
         raw = b"excel-validado"
