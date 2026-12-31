@@ -1124,8 +1124,10 @@ def _render_manual_feeding(sources, actor):
             disabled=not ready,
             key="save_selected_sources",
         ):
-            progress = st.progress(0)
-            status = st.empty()
+            progress_box = st.empty()
+            with progress_box.container():
+                with st.container(key="central_batch_progress"):
+                    progress = st.progress(0, text="Preparando atualização das fontes…")
             total = len(selected_sources)
             updated_names = []
             skipped_names = []
@@ -1146,40 +1148,35 @@ def _render_manual_feeding(sources, actor):
                     # O conteúdo é idêntico, então não cria nova versão nem
                     # reprocessa consumidores. Ainda assim registramos que o
                     # usuário conferiu/enviou novamente a fonte hoje.
+                    progress.progress((index - 1) / total, text=f"Registrando conferência de {source['name']} ({index}/{total})…")
                     try:
                         actor.mutate("touch", source_key, store.touch_source, source_key)
                     except Exception:
                         failed_sources.append((source["name"], "Não foi possível registrar a conferência"))
-                        progress.progress(index / total)
+                        progress.progress(index / total, text=f"Não foi possível registrar {source['name']}.")
                         continue
                     skipped_names.append(source["name"])
                     done_hashes[source_key] = fingerprint
-                    status.write(
-                        f"{source['name']} sem alteração de conteúdo. Conferência registrada."
-                    )
-                    progress.progress(index / total)
+                    progress.progress(index / total, text=f"{source['name']} sem alteração de conteúdo. Conferência registrada.")
                     continue
 
                 if persisted_hash == fingerprint and not normalized_current:
-                    status.write(
-                        f"{source['name']} já possui o bruto atual. Gerando formato técnico..."
-                    )
+                    progress.progress((index - 1) / total, text=f"Gerando formato técnico de {source['name']} ({index}/{total})…")
                     try:
                         actor.mutate("backfill", source_key, store.backfill_normalized_source, source_key)
                         updated_names.append(source["name"])
                         done_hashes[source_key] = fingerprint
                     except Exception as exc:
                         failed_sources.append((source["name"], str(exc)))
-                    progress.progress(index / total)
+                    progress.progress(index / total, text=f"Fonte {index}/{total} processada: {source['name']}.")
                     continue
 
                 if done_hashes.get(source_key) == fingerprint:
                     skipped_names.append(source["name"])
-                    status.write(f"{source['name']} já concluída neste lote. Pulando...")
-                    progress.progress(index / total)
+                    progress.progress(index / total, text=f"{source['name']} já concluída neste lote.")
                     continue
 
-                status.write(f"Atualizando {source['name']}...")
+                progress.progress((index - 1) / total, text=f"Atualizando {source['name']} ({index}/{total})…")
                 try:
                     actor.mutate(
                         "save", source_key, store.save_report, source_key,
@@ -1194,10 +1191,9 @@ def _render_manual_feeding(sources, actor):
                 except Exception as exc:
                     failed_sources.append((source["name"], str(exc)))
 
-                progress.progress(index / total)
+                progress.progress(index / total, text=f"Fonte {index}/{total} processada: {source['name']}.")
 
-            status.empty()
-            progress.empty()
+            progress_box.empty()
 
             if failed_sources:
                 for warning in actor.audit_warnings:
@@ -1459,13 +1455,17 @@ def render_database() -> None:
             actor = render_manual_authorization(
                 st, store.CENTRAL_SUPABASE_URL, store.CENTRAL_SUPABASE_ANON_KEY,
             )
+            # A autenticação marca a aba como pronta antes de validar/publicar
+            # arquivos. O processamento longo não é uma nova troca de aba.
+            st.html('<span class="setta-tab-ready" aria-hidden="true"></span>')
             if actor:
                 _render_manual_feeding(store.list_sources(), actor)
         elif view == "CONSULTAS":
             _render_data_consultations(snapshot(st.session_state, "sources", store.list_sources))
         elif view == "MANUTENÇÃO":
             _render_database_maintenance(store.list_sources())
-        st.html('<span class="setta-tab-ready" aria-hidden="true"></span>')
+        if view != "ENVIO MANUAL":
+            st.html('<span class="setta-tab-ready" aria-hidden="true"></span>')
 
 
 page = render_sidebar()

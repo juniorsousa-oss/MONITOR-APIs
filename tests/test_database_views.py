@@ -67,6 +67,24 @@ class DatabaseNavigationTests(unittest.TestCase):
                 else:
                     gate.assert_not_called()
 
+    def test_manual_view_marks_ready_before_slow_upload(self):
+        events = []
+        st = SimpleNamespace(segmented_control=Mock(return_value="ENVIO MANUAL"),
+            session_state={}, html=Mock(side_effect=lambda html: events.append(html)),
+            container=Mock(return_value=nullcontext()))
+        scope = load_functions(
+            ["render_database"], st=st, render_header=Mock(),
+            store=SimpleNamespace(list_sources=Mock(return_value=sources()),
+                CENTRAL_SUPABASE_URL="https://example.test", CENTRAL_SUPABASE_ANON_KEY="test"),
+            render_manual_authorization=Mock(return_value=Mock()),
+            _render_manual_feeding=Mock(side_effect=lambda *_: events.append("upload")),
+        )
+        scope["render_database"]()
+        self.assertEqual(len(events), 3)
+        self.assertIn("setta-tab-loading", events[0])
+        self.assertIn("setta-tab-ready", events[1])
+        self.assertEqual(events[2], "upload")
+
     def test_unauthorized_manual_view_never_renders_upload_controls(self):
         renderer = Mock()
         st = MagicMock()
@@ -124,8 +142,13 @@ class DatabaseNavigationTests(unittest.TestCase):
             build_normalized_source=Mock(return_value=(None, 3)),
             touch_source=Mock(), backfill_normalized_source=Mock(), save_report=Mock(),
         )
+        def mutate_with_progress(action, key, callback, *args, **kwargs):
+            text = st.progress.return_value.progress.call_args.kwargs.get("text", "")
+            self.assertIn({"analitico": "Analítico", "pc": "PC", "sc": "SC"}[key], text)
+            self.assertIn({"analitico": "1/3", "pc": "2/3", "sc": "3/3"}[key], text)
+            return callback(*args, **kwargs)
         actor = SimpleNamespace(
-            mutate=Mock(side_effect=lambda action, key, callback, *args, **kwargs: callback(*args, **kwargs)),
+            mutate=Mock(side_effect=mutate_with_progress),
             audit_warnings=[],
         )
         scope = load_functions(
@@ -145,6 +168,9 @@ class DatabaseNavigationTests(unittest.TestCase):
         self.assertIn("Atualizado: PC · SC", st.session_state["_central_feed_receipt"])
         self.assertIn("sem alteração: Analítico", st.session_state["_central_feed_receipt"])
         st.rerun.assert_called_once()
+        st.progress.assert_called_once_with(0, text="Preparando atualização das fontes…")
+        st.empty.return_value.empty.assert_called_once()
+        st.container.assert_called_once_with(key="central_batch_progress")
 
     def test_apis_and_pre_notes_are_disjoint_and_preserve_direct_mes_action(self):
         data = sources()

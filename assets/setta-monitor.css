@@ -186,11 +186,28 @@ body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked=
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_1 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(2)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_1 .setta-tab-ready)) .st-key-setta_panel_database_1{visibility:hidden!important;pointer-events:none!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_2){display:none!important}
-body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
-body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)) .st-key-setta_panel_database_2{visibility:hidden!important;pointer-events:none!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)):not(:has(.st-key-central_batch_progress [data-testid="stProgress"])) .setta-tab-loading-database{display:flex!important}
+body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_2 .setta-tab-ready)):not(:has(.st-key-central_batch_progress [data-testid="stProgress"])) .st-key-setta_panel_database_2{display:none!important;pointer-events:none!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_3){display:none!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_3 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(4)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_3 .setta-tab-ready)) .st-key-setta_panel_database_3{visibility:hidden!important;pointer-events:none!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]) [class*="st-key-setta_panel_database_"]:not(.st-key-setta_panel_database_4){display:none!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_4 .setta-tab-ready)) .setta-tab-loading-database{display:flex!important}
 body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(5)[aria-checked="true"]):not(:has(.st-key-setta_panel_database_4 .setta-tab-ready)) .st-key-setta_panel_database_4{visibility:hidden!important;pointer-events:none!important}
+
+/* O progresso do lote aparece junto ao botão de atualização. Os controles
+   que ainda não foram reconciliados pelo Streamlit continuam não interativos. */
+.st-key-central_batch_progress:has([data-testid="stProgress"]){
+  background:#fff;border:1px solid var(--inv-border);
+  border-left:3px solid var(--inv-accent);border-radius:10px;
+  padding:.75rem 1rem;box-sizing:border-box;
+}
+body:has(.st-key-central_batch_progress [data-testid="stProgress"])
+  :is(.st-key-setta_panel_database_2 [data-stale="true"],
+      [data-stale="true"]:has(.st-key-setta_panel_database_2)){
+  opacity:1!important;
+}
+body:has(.st-key-central_batch_progress [data-testid="stProgress"])
+  .st-key-setta_panel_database_2 [data-stale="true"]{
+  pointer-events:none!important;
+}
