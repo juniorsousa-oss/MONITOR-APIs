@@ -24,7 +24,19 @@ class VisualTransitionTests(unittest.TestCase):
                     chosen=f'body:has(.st-key-{widget} [role="radio"]:nth-child({i+1})[aria-checked="true"])'
                     self.assertIn(chosen,css)
                     self.assertIn(f'{chosen} [class*="st-key-setta_panel_{group}_"]:not(.st-key-setta_panel_{group}_{i}){{display:none!important}}',css)
-                    self.assertIn(f'{chosen}:not(:has(.st-key-setta_panel_{group}_{i} .setta-tab-ready)) .setta-tab-loading-{group}{{display:flex!important}}',css)
+                    guard = ':not(:has(.st-key-central_batch_progress [data-testid="stProgress"]))' if (group, i) == ("database", 2) else ""
+                    self.assertIn(f'{chosen}:not(:has(.st-key-setta_panel_{group}_{i} .setta-tab-ready)){guard} .setta-tab-loading-{group}{{display:flex!important}}',css)
+
+    def test_manual_upload_progress_cannot_be_hidden_by_tab_loader(self):
+        css = CSS.read_text()
+        chosen = 'body:has(.st-key-monitor_db_section_v3 [role="radio"]:nth-child(3)[aria-checked="true"])'
+        absent = ':not(:has(.st-key-setta_panel_database_2 .setta-tab-ready))'
+        no_progress = ':not(:has(.st-key-central_batch_progress [data-testid="stProgress"]))'
+        self.assertIn(f'{chosen}{absent}{no_progress} .st-key-setta_panel_database_2{{display:none!important;pointer-events:none!important}}',css)
+        self.assertIn(f'{chosen}{absent}{no_progress} .setta-tab-loading-database{{display:flex!important}}',css)
+        self.assertIn('.st-key-central_batch_progress:has([data-testid="stProgress"])',css)
+        self.assertNotIn(f'{chosen}{absent} .st-key-setta_panel_database_2{{visibility:hidden',css)
+        self.assertIn('opacity:1!important',css.split('/* O progresso do lote aparece')[1])
 
     def test_main_transition_preserves_shell_not_old_interactive_panels(self):
         css=CSS.read_text()
