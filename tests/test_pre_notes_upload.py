@@ -40,14 +40,14 @@ class FiscalReportTests(unittest.TestCase):
             sources.assert_not_called()
             save.assert_not_called()
 
-    def test_manual_never_lists_the_two_fiscal_keys(self):
+    def test_manual_lists_both_fiscal_keys(self):
         st=Mock()
         st.session_state={}
         st.multiselect.return_value=[]
         data=[dict(source_key=key,name=key,source_system="ERP") for key in ("nf","mes_pre_notas","pc")]
         scope=load_functions(["_render_manual_feeding"],st=st,section_band=Mock(),store=Mock())
         scope["_render_manual_feeding"](data,Mock())
-        self.assertEqual(st.multiselect.call_args.args[1],["pc · ERP"])
+        self.assertEqual(st.multiselect.call_args.args[1],["nf · ERP", "mes_pre_notas · ERP", "pc · ERP"])
 
 class XmlUploadTests(unittest.TestCase):
     def test_last_check_status_is_read_only_and_formats_date(self):
