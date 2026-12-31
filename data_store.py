@@ -2339,6 +2339,18 @@ def save_public_nf_report(source_key: str, file_name: str, raw: bytes) -> str:
                 return f"Arquivo idêntico (v{current.get('version') or 0}); conferência registrada."
             backfill_normalized_source(source_key)
             return f"Formato técnico atualizado para v{current.get('version') or 0}."
+        # O STSUP01 é uma base integral, não um lote de notas avulsas.
+        # Um XML bem formado e com cabeçalho válido pode ter sido exportado
+        # com filtros indevidos. Não permita substituir o histórico por esse
+        # recorte; vale tanto na aba pública quanto no envio manual.
+        previous_count = int(current.get("rows_count") or 0)
+        if source_key == "nf" and previous_count >= 100 and count * 2 < previous_count:
+            raise ValueError(
+                f"STSUP01 possivelmente incompleto: {count} linhas recebidas, "
+                f"contra {previous_count} da base atual. "
+                "Gere o relatório integral com os parâmetros aprovados. "
+                "A base anterior foi preservada."
+            )
         result = _save_validated_report(
             source_key, file_name, raw, normalized, count, rows_count=count,
             origin="MONITOR PRE-NOTAS", max_attempts=3,
